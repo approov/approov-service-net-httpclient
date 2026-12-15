@@ -60,7 +60,25 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - The failure cache and `SetFailureCacheTTL`.
 - Pin wildcard matching. Approov API domains never contain wildcards.
 
+### Security
+- **A pin matches only a certificate on the signed path from the server certificate.** The
+  pin check used every certificate the platform passed, including the certificates the peer
+  sent in `ChainPolicy.ExtraStore` that are not on the validated path. A peer with a
+  certificate the OS trusts for the host could append the real server's certificate and pass
+  the pin check. The layer now follows the path from the leaf, and each issuer must sign the
+  certificate below it. This affected the Android and `SocketsHttpHandler` paths, and 3.5.x.
+  The iOS path pins the chain that `SecTrust` evaluated and was not affected.
+- **A substituted secret no longer reaches another origin when a handler appended a field to
+  its header.** Stripping compared the whole header value with the installed value, so an
+  extra field kept the secret in place. Each field is now compared, the installed field is
+  replaced by the app's placeholder, and the other fields are kept.
+
 ### Fixed
+- **A redirect to the same URL sends the secure string again.** After a redirect whose target
+  is the URL the layer substituted, the next request sent the query placeholder (the key
+  name) in place of the secret. The layer now restores the app's URL and substitutes again,
+  as SPEC 7.3 says. A secret the server echoed into a different URL is still left as the
+  server sent it.
 - **Token fetches no longer fail on an iOS device.** .NET 9 builds every iOS device app with the
   `managed-static` registrar. The linker copied `Approov.iOS.Binding` without changes, so the
   assembly did not get the `ObjCRuntime.__Registrar__` type. Every token fetch then failed with

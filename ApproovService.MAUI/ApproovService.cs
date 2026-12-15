@@ -1,5 +1,7 @@
 // ApproovService.MAUI/ApproovService.cs
 using System.Net.Security;
+using System.Formats.Asn1;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Approov.Util.Sig;
@@ -627,7 +629,7 @@ public static partial class ApproovService
         // a request the layer protected before (sent again by a retry handler, or the source
         // of a redirect) loses that protection first, so it is protected afresh from the app's
         // placeholders and a secret is never looked up as a key
-        StripProtection(request);
+        bool appUrlRestored = StripProtection(request);
 
         if (!_sdkInitialized)
         {
@@ -658,7 +660,10 @@ public static partial class ApproovService
             mutator = GetServiceMutator();
             request.Options.Set(MutatorOption, mutator);
         }
-        bool appQuery = !(request.Options.TryGetValue(ServerQueryOption, out bool serverQuery) && serverQuery);
+        // the query of a redirect target is the server's, unless the target is the URL the
+        // protection was applied to: then it was restored to the app's URL (spec 7.3)
+        bool appQuery = appUrlRestored
+            || !(request.Options.TryGetValue(ServerQueryOption, out bool serverQuery) && serverQuery);
 
         try
         {
@@ -1076,21 +1081,130 @@ public static partial class ApproovService
         return VerifyPinsForHost(host, CollectChainCertificates(serverCert, chain));
     }
 
+    // The longest path from the leaf that pinning follows.
+    private const int MaxPinPathLength = 10;
+
+    /// <summary>
+    /// Returns the certificates a pin may match: the leaf and the issuers above it, where each
+    /// issuer is a certificate the platform or the peer supplied whose name matches and whose
+    /// key verifies the signature of the certificate below. A certificate the peer sent that is
+    /// not on that path is never a candidate: an attacker with a certificate the OS trusts can
+    /// append the real server's certificate, and a pin match on it proves nothing about the
+    /// leaf. ChainElements and ExtraStore are both searched, because some Android callbacks
+    /// pass the peer intermediates only in ExtraStore.
+    /// </summary>
     private static List<X509Certificate2> CollectChainCertificates(
         X509Certificate2 serverCert, X509Chain chain)
     {
-        var chainCertificates = new List<X509Certificate2>(
-            Math.Max(1, chain.ChainElements.Count + chain.ChainPolicy.ExtraStore.Count));
+        var candidates = new List<X509Certificate2>();
         foreach (var element in chain.ChainElements)
-            AddCertificateIfMissing(chainCertificates, element.Certificate);
-
-        // Some Android callbacks expose only the leaf (or no ChainElements) while the
-        // peer intermediates remain in ExtraStore. Merge both sources unconditionally so
-        // an intermediate/root pin is not lost merely because a leaf element was present.
-        AddCertificateIfMissing(chainCertificates, serverCert);
+            AddCertificateIfMissing(candidates, element.Certificate);
         foreach (var certificate in chain.ChainPolicy.ExtraStore)
-            AddCertificateIfMissing(chainCertificates, certificate);
-        return chainCertificates;
+            AddCertificateIfMissing(candidates, certificate);
+
+        var path = new List<X509Certificate2> { serverCert };
+        X509Certificate2 current = serverCert;
+        while (path.Count < MaxPinPathLength && !IsSelfIssued(current))
+        {
+            X509Certificate2? issuer = null;
+            foreach (var candidate in candidates)
+            {
+                if (path.Any(onPath => onPath.RawData.AsSpan().SequenceEqual(candidate.RawData)))
+                    continue;
+                if (!candidate.SubjectName.RawData.AsSpan().SequenceEqual(current.IssuerName.RawData))
+                    continue;
+                if (!IsSignedBy(current, candidate)) continue;
+                issuer = candidate;
+                break;
+            }
+            if (issuer == null) break;
+            path.Add(issuer);
+            current = issuer;
+        }
+        return path;
+    }
+
+    private static bool IsSelfIssued(X509Certificate2 certificate)
+        => certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
+
+    /// <summary>
+    /// True if the public key of <paramref name="issuer"/> verifies the signature of
+    /// <paramref name="certificate"/>. Supports RSA PKCS#1 v1.5, RSA-PSS and ECDSA with SHA-256,
+    /// SHA-384 and SHA-512. Any other algorithm, or a parse failure, gives false, so the path
+    /// stops there and pinning fails closed for certificates above it.
+    /// </summary>
+    internal static bool IsSignedBy(X509Certificate2 certificate, X509Certificate2 issuer)
+    {
+        try
+        {
+            var reader = new AsnReader(certificate.RawData, AsnEncodingRules.DER);
+            AsnReader outer = reader.ReadSequence();
+            ReadOnlyMemory<byte> tbs = outer.ReadEncodedValue();
+            AsnReader algorithm = outer.ReadSequence();
+            string oid = algorithm.ReadObjectIdentifier();
+            byte[] signature = outer.ReadBitString(out int unusedBits);
+            if (unusedBits != 0) return false;
+
+            switch (oid)
+            {
+                case "1.2.840.113549.1.1.11":
+                    return VerifyRsa(issuer, tbs, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                case "1.2.840.113549.1.1.12":
+                    return VerifyRsa(issuer, tbs, signature, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1);
+                case "1.2.840.113549.1.1.13":
+                    return VerifyRsa(issuer, tbs, signature, HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1);
+                case "1.2.840.113549.1.1.10":
+                    HashAlgorithmName? pssHash = ReadPssHash(algorithm);
+                    return pssHash != null
+                        && VerifyRsa(issuer, tbs, signature, pssHash.Value, RSASignaturePadding.Pss);
+                case "1.2.840.10045.4.3.2":
+                    return VerifyEcdsa(issuer, tbs, signature, HashAlgorithmName.SHA256);
+                case "1.2.840.10045.4.3.3":
+                    return VerifyEcdsa(issuer, tbs, signature, HashAlgorithmName.SHA384);
+                case "1.2.840.10045.4.3.4":
+                    return VerifyEcdsa(issuer, tbs, signature, HashAlgorithmName.SHA512);
+                default:
+                    return false;
+            }
+        }
+        catch (Exception e) when (e is AsnContentException or CryptographicException
+            or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool VerifyRsa(X509Certificate2 issuer, ReadOnlyMemory<byte> data,
+        byte[] signature, HashAlgorithmName hash, RSASignaturePadding padding)
+    {
+        using RSA? rsa = issuer.GetRSAPublicKey();
+        return rsa != null && rsa.VerifyData(data.Span, signature, hash, padding);
+    }
+
+    private static bool VerifyEcdsa(X509Certificate2 issuer, ReadOnlyMemory<byte> data,
+        byte[] signature, HashAlgorithmName hash)
+    {
+        using ECDsa? ecdsa = issuer.GetECDsaPublicKey();
+        return ecdsa != null && ecdsa.VerifyData(data.Span, signature, hash,
+            DSASignatureFormat.Rfc3279DerSequence);
+    }
+
+    // The hash of RSASSA-PSS parameters ([0] hashAlgorithm). The default, SHA-1, is not
+    // accepted. RSASignaturePadding.Pss uses a salt as long as the hash, the common profile.
+    private static HashAlgorithmName? ReadPssHash(AsnReader algorithm)
+    {
+        if (!algorithm.HasData) return null;
+        AsnReader parameters = algorithm.ReadSequence();
+        var hashTag = new Asn1Tag(TagClass.ContextSpecific, 0);
+        if (!parameters.HasData || !parameters.PeekTag().HasSameClassAndValue(hashTag)) return null;
+        string hashOid = parameters.ReadSequence(hashTag).ReadSequence().ReadObjectIdentifier();
+        return hashOid switch
+        {
+            "2.16.840.1.101.3.4.2.1" => HashAlgorithmName.SHA256,
+            "2.16.840.1.101.3.4.2.2" => HashAlgorithmName.SHA384,
+            "2.16.840.1.101.3.4.2.3" => HashAlgorithmName.SHA512,
+            _ => null
+        };
     }
 
     private static void AddCertificateIfMissing(

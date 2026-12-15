@@ -221,11 +221,12 @@ public static partial class ApproovService
     /// protected again from the app's placeholders: the token and trace headers, the headers
     /// the processed request hook added, and each substituted header that still holds the value
     /// the layer installed. The URL is restored only if it is still the one the protection was
-    /// applied to. A value the app changed in between is kept.
+    /// applied to. A value the app changed in between is kept. Returns true if the URL was
+    /// restored, so that its query is the app's again and is substituted afresh (spec 7.3).
     /// </summary>
-    internal static void StripProtection(HttpRequestMessage request)
+    internal static bool StripProtection(HttpRequestMessage request)
     {
-        if (!request.Options.TryGetValue(ProtectionOption, out var record) || record == null) return;
+        if (!request.Options.TryGetValue(ProtectionOption, out var record) || record == null) return false;
         ((IDictionary<string, object?>)request.Options).Remove(ProtectionOption.Key);
 
         if (record.TokenHeader != null) RemoveRequestHeader(request, record.TokenHeader);
@@ -233,17 +234,37 @@ public static partial class ApproovService
         foreach (string name in record.AddedHeaders) RemoveRequestHeader(request, name);
         foreach (var (name, original, installedDigest) in record.Headers)
         {
-            // a value the app changed between attempts is kept and substituted afresh
-            if (!TryGetRequestHeader(request, name, out var current)
-                || ApproovProtectionRecord.Digest(string.Join(",", current)) != installedDigest)
-                continue;
+            if (!TryGetRequestHeader(request, name, out var current)) continue;
+            // Compare field by field: a handler that runs after the layer can append a field,
+            // and the value the layer installed must still go (requirements 94(2)). The
+            // installed field is replaced by the app's original fields, and every other field
+            // is kept. A header the app changed as a whole is kept and substituted afresh.
+            int installedAt = Array.FindIndex(current,
+                field => ApproovProtectionRecord.Digest(field) == installedDigest);
+            if (installedAt < 0)
+            {
+                if (ApproovProtectionRecord.Digest(string.Join(",", current)) != installedDigest)
+                    continue;
+                current = new[] { string.Join(",", current) };
+                installedAt = 0;
+            }
             RemoveRequestHeader(request, name);
-            foreach (string value in original)
-                request.Headers.TryAddWithoutValidation(name, value);
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (i != installedAt)
+                    request.Headers.TryAddWithoutValidation(name, current[i]);
+                else
+                    foreach (string value in original)
+                        request.Headers.TryAddWithoutValidation(name, value);
+            }
         }
         if (record.AppliedUriDigest != null && record.OriginalUri != null && request.RequestUri != null
             && ApproovProtectionRecord.Digest(request.RequestUri.AbsoluteUri) == record.AppliedUriDigest)
+        {
             request.RequestUri = record.OriginalUri;
+            return true;
+        }
+        return false;
     }
 
     // ---- query parameters ----

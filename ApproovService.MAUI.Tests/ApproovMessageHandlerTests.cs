@@ -436,6 +436,78 @@ public class ApproovMessageHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task SendAsync_SameUrlRedirect_RestoresAndSubstitutesQueryAgain()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionQueryParam("k");
+        var inner = new ScriptedHandler((req, hop) => hop == 1
+            ? ScriptedHandler.Redirect(req.RequestUri!, HttpStatusCode.TemporaryRedirect)
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+
+        var response = await client.GetAsync("https://example.com/p?k=key1");
+
+        // 3.7 spec 7.3: the attempt's URL is the one the protection was applied to, so the
+        // query placeholder is restored and the secure string is fetched again
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, inner.Sent.Count);
+        Assert.Equal("https://example.com/p?k=stub-secret", inner.Sent[0].Url);
+        Assert.Equal("https://example.com/p?k=stub-secret", inner.Sent[1].Url);
+        Assert.Equal(2, ApproovService.SecureStringCallCount);
+    }
+
+    [Fact]
+    public async Task SendAsync_RedirectEchoingSecretToAnotherUrl_IsLeftAsTheServerSentIt()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionQueryParam("k");
+        var inner = new ScriptedHandler((req, hop) => hop == 1
+            ? ScriptedHandler.Redirect(new Uri("https://example.com/next?k=stub-secret"))
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+
+        await client.GetAsync("https://example.com/p?k=key1");
+
+        // 3.7 spec 7.3: a value the server echoed into another URL is the server's; the
+        // layer neither restores nor looks it up
+        Assert.Equal("https://example.com/next?k=stub-secret", inner.Sent[1].Url);
+        Assert.Equal(1, ApproovService.SecureStringCallCount);
+    }
+
+    [Fact]
+    public async Task SendAsync_CrossOriginRedirect_FieldAppendedToSubstitutedHeader_SecretDoesNotLeak()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionHeader("X-Api-Key", null);
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "first-token" });
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.UnknownUrl });
+        var inner = new ScriptedHandler(
+            (req, hop) => hop == 1
+                ? ScriptedHandler.Redirect(new Uri("https://other.example/final"))
+                : new HttpResponseMessage(HttpStatusCode.OK),
+            touch: (req, hop) =>
+            {
+                if (hop == 1) req.Headers.TryAddWithoutValidation("X-Api-Key", "extra");
+            });
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.com/start");
+        request.Headers.Add("X-Api-Key", "secure-string-key");
+
+        await client.SendAsync(request);
+
+        // requirements 94(2): no value the layer installed reaches another host, compared
+        // field by field. The field another handler added is kept.
+        Assert.Equal(new[] { "stub-secret", "extra" }, inner.Sent[0].Headers["X-Api-Key"]);
+        Assert.Equal("https://other.example/final", inner.Sent[1].Url);
+        Assert.Equal(new[] { "secure-string-key", "extra" }, inner.Sent[1].Headers["X-Api-Key"]);
+    }
+
+    [Fact]
     public async Task SendAsync_Redirect_PreservesRequestOptions()
     {
         ApproovService.Initialize("");
@@ -614,6 +686,41 @@ public class ApproovMessageHandlerTests : IDisposable
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { RequestMessage = request });
+        }
+    }
+
+    // Records the URL and header fields of each hop as sent, and answers from a script.
+    private sealed class ScriptedHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, int, HttpResponseMessage> _respond;
+        private readonly Action<HttpRequestMessage, int>? _touch;
+        internal List<(string Url, Dictionary<string, string[]> Headers)> Sent { get; } = new();
+
+        internal ScriptedHandler(Func<HttpRequestMessage, int, HttpResponseMessage> respond,
+            Action<HttpRequestMessage, int>? touch = null)
+        {
+            _respond = respond;
+            _touch = touch;
+        }
+
+        internal static HttpResponseMessage Redirect(Uri location,
+            HttpStatusCode status = HttpStatusCode.Found)
+        {
+            var response = new HttpResponseMessage(status);
+            response.Headers.Location = location;
+            return response;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            int hop = Sent.Count + 1;
+            _touch?.Invoke(request, hop);
+            Sent.Add((request.RequestUri!.AbsoluteUri, request.Headers.ToDictionary(
+                h => h.Key, h => h.Value.ToArray(), StringComparer.OrdinalIgnoreCase)));
+            var response = _respond(request, hop);
+            response.RequestMessage = request;
+            return Task.FromResult(response);
         }
     }
 

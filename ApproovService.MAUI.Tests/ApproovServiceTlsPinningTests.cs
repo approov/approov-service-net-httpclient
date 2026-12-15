@@ -294,6 +294,78 @@ public class ApproovServiceTlsPinningTests : IDisposable
             req, leaf, emptyChain, SslPolicyErrors.None));
     }
 
+    // A pin must match a certificate on the signed path from the leaf. Certificates the peer
+    // sent that are not on that path (ChainPolicy.ExtraStore) prove nothing about the leaf: an
+    // attacker with an OS-trusted certificate can append the real server's certificate.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void VerifyServerTrust_PeerCertificateOffThePath_DoesNotMatchPin(
+        bool chainElementsBuilt, bool pinTheCa)
+    {
+        ApproovService.Initialize("dummy-config");
+        using var realCa = CreateCa("CN=Real CA");
+        using var realLeaf = CreateLeafSignedBy(realCa, "CN=example.com");
+        using var rogueCa = CreateCa("CN=Rogue CA");
+        using var rogueLeaf = CreateLeafSignedBy(rogueCa, "CN=example.com");
+        ApproovService.PinsJson =
+            $"{{\"example.com\":[\"{PinForCert(pinTheCa ? realCa : realLeaf)}\"]}}";
+        var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
+        using var chain = chainElementsBuilt ? ChainFor(rogueLeaf, rogueCa) : new X509Chain();
+        if (!chainElementsBuilt) chain.ChainPolicy.ExtraStore.Add(rogueCa);
+        chain.ChainPolicy.ExtraStore.Add(realLeaf);
+        chain.ChainPolicy.ExtraStore.Add(realCa);
+
+        Assert.False(ApproovService.VerifyServerTrust(req, rogueLeaf, chain, SslPolicyErrors.None));
+    }
+
+    [Fact]
+    public void VerifyServerTrust_IssuerWithTheSameNameButAnotherKey_DoesNotMatchPin()
+    {
+        ApproovService.Initialize("dummy-config");
+        using var realCa = CreateCa("CN=Shared CA Name");
+        using var realLeaf = CreateLeafSignedBy(realCa, "CN=example.com");
+        using var rogueCa = CreateCa("CN=Shared CA Name");
+        using var rogueLeaf = CreateLeafSignedBy(rogueCa, "CN=example.com");
+        ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(realCa)}\"]}}";
+        var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
+
+        using var attack = new X509Chain();
+        attack.ChainPolicy.ExtraStore.Add(rogueCa);
+        attack.ChainPolicy.ExtraStore.Add(realCa);
+        Assert.False(ApproovService.VerifyServerTrust(req, rogueLeaf, attack, SslPolicyErrors.None));
+
+        // control: the genuine leaf with the same peer certificates matches the CA pin
+        using var genuine = new X509Chain();
+        genuine.ChainPolicy.ExtraStore.Add(rogueCa);
+        genuine.ChainPolicy.ExtraStore.Add(realCa);
+        Assert.True(ApproovService.VerifyServerTrust(req, realLeaf, genuine, SslPolicyErrors.None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VerifyServerTrust_SignedPathThroughPeerCertificates_MatchesPin(bool ecdsa)
+    {
+        ApproovService.Initialize("dummy-config");
+        using var root = CreateCa("CN=Root", ecdsa);
+        using var intermediate = CreateIntermediateSignedBy(root, "CN=Intermediate", ecdsa);
+        using var leaf = CreateLeafSignedBy(intermediate, "CN=example.com", ecdsa);
+        var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
+        using var chain = new X509Chain();
+        chain.ChainPolicy.ExtraStore.Add(intermediate);
+        chain.ChainPolicy.ExtraStore.Add(root);
+
+        foreach (var pinned in new[] { leaf, intermediate, root })
+        {
+            ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(pinned)}\"]}}";
+            Assert.True(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None),
+                pinned.Subject);
+        }
+    }
+
     [Fact]
     public void VerifyServerTrust_NullCertOrChain_ReturnsFalse()
     {
@@ -334,6 +406,37 @@ public class ApproovServiceTlsPinningTests : IDisposable
             .AddMinutes(-1);
         return req.Create(issuer, DateTimeOffset.UtcNow.AddDays(-1),
             childNotAfter, new byte[] { 1, 2, 3, 4 });
+    }
+
+    private static X509Certificate2 CreateCa(string subject, bool ecdsa = false)
+    {
+        CertificateRequest req = ecdsa
+            ? new CertificateRequest(subject, ECDsa.Create(ECCurve.NamedCurves.nistP256), HashAlgorithmName.SHA256)
+            : new CertificateRequest(subject, RSA.Create(2048), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        return req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(365));
+    }
+
+    private static X509Certificate2 CreateIntermediateSignedBy(X509Certificate2 issuer, string subject, bool ecdsa)
+    {
+        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var rsa = RSA.Create(2048);
+        CertificateRequest req = ecdsa
+            ? new CertificateRequest(subject, ec, HashAlgorithmName.SHA384)
+            : new CertificateRequest(subject, rsa, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var cert = req.Create(issuer, DateTimeOffset.UtcNow.AddDays(-1),
+            new DateTimeOffset(issuer.NotAfter.ToUniversalTime()).AddMinutes(-1), new byte[] { 5, 6, 7, 8 });
+        return ecdsa ? cert.CopyWithPrivateKey(ec) : cert.CopyWithPrivateKey(rsa);
+    }
+
+    private static X509Certificate2 CreateLeafSignedBy(X509Certificate2 issuer, string subject, bool ecdsa = false)
+    {
+        CertificateRequest req = ecdsa
+            ? new CertificateRequest(subject, ECDsa.Create(ECCurve.NamedCurves.nistP256), HashAlgorithmName.SHA256)
+            : new CertificateRequest(subject, RSA.Create(2048), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return req.Create(issuer, DateTimeOffset.UtcNow.AddDays(-1),
+            new DateTimeOffset(issuer.NotAfter.ToUniversalTime()).AddMinutes(-2), new byte[] { 9, 9, 9, 9 });
     }
 
     // Build an X509Chain whose ChainElements are the supplied certificates (leaf first).
