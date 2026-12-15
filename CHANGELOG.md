@@ -60,6 +60,14 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - The failure cache and `SetFailureCacheTTL`.
 - Pin wildcard matching. Approov API domains never contain wildcards.
 
+### Fixed
+- **Token fetches no longer fail on an iOS device.** .NET 9 builds every iOS device app with the
+  `managed-static` registrar. The linker copied `Approov.iOS.Binding` without changes, so the
+  assembly did not get the `ObjCRuntime.__Registrar__` type. Every token fetch then failed with
+  `Could not find the type 'ObjCRuntime.__Registrar__' in the assembly 'Approov.iOS.Binding'`,
+  and no protected request went out. The binding project is now trimmable, so the linker processes it.
+  Do a clean build after you update. An incremental build can keep stale registrar output.
+
 ## [3.5.5] - 2026-08-14
 
 ### Added
