@@ -1077,6 +1077,63 @@ public class Requirements371Tests : IDisposable
         Assert.Contains("\"content-length\"", Assert.Single(rec.Requests).Headers["Signature-Input"]);
     }
 
+    // ---------------- PR 13 review (Copilot) ----------------
+
+    [Fact]
+    public async Task R6_ChunkedRequest_DoesNotSignContentLength()
+    {
+        // SocketsHttpHandler sends no Content-Length on a chunked HTTP/1.1 request, even after
+        // ContentLength is read, so a signature that covers it cannot verify.
+        Init();
+        InstallSigner();
+        ApproovService.InstallSignatureResult = DerSignature();
+        var request = new HttpRequestMessage(HttpMethod.Post, "https://api.listed.com/x")
+            { Content = new StringContent("body") };
+        request.Headers.TransferEncodingChunked = true;
+
+        var (rec, _, err) = await Send(request);
+
+        Assert.Null(err);
+        var input = Assert.Single(rec.Requests).Headers["Signature-Input"];
+        Assert.DoesNotContain("\"content-length\"", input);
+    }
+
+    private sealed class NullProcessedRequest : ApproovServiceMutatorDefault
+    {
+        public override HttpRequestMessage HandleInterceptorProcessedRequest(
+            HttpRequestMessage request, ApproovRequestMutations changes) => null!;
+    }
+
+    [Fact]
+    public async Task R5_CombinedDecisionsReturnNull_FailsTheRequestAsWithoutCombined()
+    {
+        Init();
+        ApproovService.SetServiceMutator(ApproovDefaultMessageSigning.Combined(new NullProcessedRequest()));
+        ApproovService.FetchResults.Enqueue(Token(ApproovTokenFetchStatus.Success, "tok"));
+
+        var (rec, _, err) = await Send(Get("https://api.listed.com/p"));
+
+        Assert.NotNull(err);
+        Assert.Empty(rec.Requests);
+    }
+
+    [Fact]
+    public async Task R2_SPEC2_4_PinsUnreadableAfterForceApply_RequestProceedsAndLogsTheHost()
+    {
+        // spec 2.4: pins that cannot be read leave the connection on OS trust, and the token
+        // status and the mutator decide the request. The forced pin refresh is no exception.
+        Init();
+        ApproovService.PinsException = new InvalidOperationException("pins unavailable");
+        ApproovService.FetchResults.Enqueue(Token(ApproovTokenFetchStatus.Success, "tok", forceApplyPins: true));
+
+        var (rec, _, err) = await Send(Get("https://api.listed.com/p"));
+
+        Assert.Null(err);
+        Assert.Equal("tok", Assert.Single(rec.Requests).Headers["Approov-Token"]);
+        Assert.Contains(ApproovService.LogLines, l => l.StartsWith("[Error]")
+            && l.Contains("api.listed.com") && l.Contains("OS trust"));
+    }
+
     [Fact]
     public async Task Tst_NullTokenPrefixIsNoPrefix()
     {

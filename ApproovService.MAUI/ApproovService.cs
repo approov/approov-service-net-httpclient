@@ -833,7 +833,14 @@ public static partial class ApproovService
             // pins apply to the next handshake. Reading them here also clears the SDK force
             // flag, and a changed pin set retires the connections checked against the old
             // one (okhttp rebuildPins).
-            NotePins(RequestSdk("getPinsJSON", () => PlatformGetPinsJSON("public-key-sha256")));
+            // spec 2.4: pins that cannot be read leave the connection on OS trust, and the
+            // token status and the mutator decide the request, so this read never aborts it.
+            try { NotePins(PlatformGetPinsJSON("public-key-sha256")); }
+            catch (Exception e)
+            {
+                Log(ApproovLogLevel.Error, $"Approov pins for {host} could not be read after a pin "
+                    + $"refresh request, connection relies on OS trust: {e.GetType().Name}");
+            }
             Log(ApproovLogLevel.Debug, "Approov pins refresh requested");
         }
         else if (!_pinsHaveEntries)
@@ -1223,7 +1230,7 @@ public static partial class ApproovService
 
         var path = new List<X509Certificate2> { serverCert };
         X509Certificate2 current = serverCert;
-        while (path.Count < MaxPinPathLength && !IsSelfIssued(current))
+        while (path.Count < MaxPinPathLength && !IsSelfSigned(current))
         {
             X509Certificate2? issuer = null;
             foreach (var candidate in candidates)
@@ -1243,8 +1250,11 @@ public static partial class ApproovService
         return path;
     }
 
-    private static bool IsSelfIssued(X509Certificate2 certificate)
-        => certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
+    // A self-issued certificate is not always self-signed: a CA key change can issue one
+    // that the old key signed. The path stops only where the certificate signs itself.
+    private static bool IsSelfSigned(X509Certificate2 certificate)
+        => certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData)
+            && IsSignedBy(certificate, certificate);
 
     /// <summary>
     /// True if the public key of <paramref name="issuer"/> verifies the signature of

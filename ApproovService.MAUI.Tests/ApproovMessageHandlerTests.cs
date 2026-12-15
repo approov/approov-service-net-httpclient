@@ -328,6 +328,48 @@ public class ApproovMessageHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task OwnedTransport_PinSetChanges_CookiesCarryToTheNewTransport()
+    {
+        // A pin change replaces the transport, which must not drop the cookies of the old one.
+        int port;
+        using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+        }
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        var cookieSeen = new List<string?>();
+        var server = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var context = await listener.GetContextAsync();
+                cookieSeen.Add(context.Request.Headers["Cookie"]);
+                if (i == 0) context.Response.AppendHeader("Set-Cookie", "sid=1; Path=/");
+                context.Response.StatusCode = 200;
+                context.Response.Close();
+            }
+        });
+        ApproovService.Initialize("dummy-config");
+        int transports = 0;
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { transports++; return new HttpClientHandler { AllowAutoRedirect = false }; }));
+
+        ApproovService.NotePins("{\"example.com\":[\"pin-a\"]}");
+        await client.GetAsync($"http://127.0.0.1:{port}/1");
+        ApproovService.NotePins("{\"example.com\":[\"pin-b\"]}");
+        await client.GetAsync($"http://127.0.0.1:{port}/2");
+        await server;
+
+        Assert.Equal(2, transports);
+        Assert.Null(cookieSeen[0]);
+        Assert.Equal("sid=1", cookieSeen[1]);
+    }
+
+    [Fact]
     public async Task OwnedTransport_ForceApplyPinsWithTheSamePins_KeepsTheTransport()
     {
         ApproovService.Initialize("dummy-config");

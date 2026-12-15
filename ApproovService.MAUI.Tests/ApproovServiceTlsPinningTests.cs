@@ -387,6 +387,36 @@ public class ApproovServiceTlsPinningTests : IDisposable
             DateTimeOffset.UtcNow.AddDays(365));
     }
 
+    // A CA key change can issue a certificate whose subject and issuer names are equal but
+    // which the old CA key signed. It is self-issued, not self-signed, so the path goes on to
+    // the old root, and a pin on that root matches.
+    [Fact]
+    public void VerifyServerTrust_SelfIssuedRolloverCertificate_PathContinuesToTheOldRoot()
+    {
+        ApproovService.Initialize("dummy-config");
+        using var oldKey = RSA.Create(2048);
+        var oldRequest = new CertificateRequest("CN=Rollover CA", oldKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        oldRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var oldRoot = oldRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2),
+            DateTimeOffset.UtcNow.AddDays(365));
+        using var newKey = RSA.Create(2048);
+        var crossRequest = new CertificateRequest("CN=Rollover CA", newKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        crossRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var crossPublic = crossRequest.Create(oldRoot, DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddDays(300), new byte[] { 5, 5, 5, 5 });
+        using var cross = crossPublic.CopyWithPrivateKey(newKey);
+        using var leaf = CreateLeafSignedBy(cross, "CN=example.com");
+        ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(oldRoot)}\"]}}";
+        var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
+        using var chain = new X509Chain();
+        chain.ChainPolicy.ExtraStore.Add(cross);
+        chain.ChainPolicy.ExtraStore.Add(oldRoot);
+
+        Assert.True(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None));
+    }
+
     private static X509Certificate2 CreateCaCert()
     {
         using var rsa = RSA.Create(2048);

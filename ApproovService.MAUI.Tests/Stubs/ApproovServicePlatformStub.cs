@@ -70,6 +70,7 @@ public static partial class ApproovService
 
     // New: pinning controls
     internal static string? PinsJson = null;
+    internal static Exception? PinsException = null;
     internal static string? LastPinType = null;
     internal static int PinsCallCount = 0;
     internal static byte[]? PublicKeyBytes = null;
@@ -126,6 +127,7 @@ public static partial class ApproovService
         FetchConfigResult = null;
         FetchConfigCallCount = 0;
         PinsJson = null;
+        PinsException = null;
         LastPinType = null;
         PinsCallCount = 0;
         PublicKeyBytes = null;
@@ -254,6 +256,7 @@ public static partial class ApproovService
     {
         PinsCallCount++;
         LastPinType = pinType;
+        if (PinsException != null) throw PinsException;
         return PinsJson;
     }
 

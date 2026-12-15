@@ -146,7 +146,13 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
     {
         // the decisions make their changes before signing, so the signature covers them
         if (_decisions != null)
-            request = _decisions.HandleInterceptorProcessedRequest(request, changes) ?? request;
+        {
+            var processed = _decisions.HandleInterceptorProcessedRequest(request, changes);
+            // a null result is a failure of the hook: the pipeline reports it, as it does
+            // for a mutator that is not combined
+            if (processed == null) return null!;
+            request = processed;
+        }
 
         if (changes?.TokenHeaderKey == null)
             return request; // no Approov token was added, so nothing to sign
@@ -470,8 +476,10 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
             // Content-Length is computed on first read of ContentLength and is not in the
             // header collection before that. Reading it here stores it, so the signed value
             // is the value the stack sends.
+            // A chunked request sends no Content-Length, so it is not signed then.
             if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
-                return request.Content?.Headers.ContentLength != null;
+                return request.Headers.TransferEncodingChunked != true
+                    && request.Content?.Headers.ContentLength != null;
             // Content-Length / Content-Type live on HttpContent; calling Contains for them
             // on the request-header collection throws "Misused header name", so guard both.
             if (TryContains(request.Headers, name)) return true;

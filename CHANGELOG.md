@@ -11,6 +11,7 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - `ApproovServiceMutatorDefault.IsNetworkFailure(status)`.
 - `ApproovDefaultMessageSigning.Combined()` and `Combined(decisions)`. They sign with the install
   and the account signature, and `Combined(decisions)` makes the decisions of another mutator.
+  If the processed-request hook of the decisions returns null, the request fails.
 - `SignatureParametersFactory.SetUseInstallAndAccountMessageSigning()`. The request gets one
   `Signature` and one `Signature-Input` dictionary with a member for each signature.
 - `SignatureParametersFactory.GetAlgorithms()`.
@@ -67,10 +68,10 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - `GetLastARC()` returns `string`, not `string?`. It returns the ARC of the last fetch, on the
   request path or a direct method, and makes no fetch. `Initialize` clears it.
 - Pinning: exact host lookup that ignores case and one trailing dot, with no wildcards. Pins
-  that cannot be read use OS trust with an error log. A listed host with no pins uses OS trust
+  that cannot be read use OS trust with an error log, also when the SDK asks for a pin refresh. A listed host with no pins uses OS trust
   with one warning.
 - Signatures use the server-adjusted time. `@target-uri` has no fragment. `Content-Length` is
-  covered whenever the content has a known length. The first missing signature and the first
+  covered when the content has a known length and the request is not chunked. The first missing signature and the first
   unsigned request are logged at a visible level, then at debug level.
 - `AddExclusionURLRegex` with an invalid pattern logs an error and adds nothing.
 - `Precheck()` is obsolete and makes no fetch. It logs one warning in each process.
@@ -90,7 +91,8 @@ This release follows the Approov 3.7 service-layer specification, the same as
   sent in `ChainPolicy.ExtraStore` that are not on the validated path. A peer with a
   certificate the OS trusts for the host could append the real server's certificate and pass
   the pin check. The layer now follows the path from the leaf, and each issuer must sign the
-  certificate below it. This affected the Android and `SocketsHttpHandler` paths, and 3.5.x.
+  certificate below it. The path stops only at a certificate that signs itself, so a CA
+  certificate from a key change, with the same subject and issuer names, does not end it. This affected the Android and `SocketsHttpHandler` paths, and 3.5.x.
   The iOS path pins the chain that `SecTrust` evaluated and was not affected.
 - **A substituted secret no longer reaches another origin when a handler appended a field to
   its header.** Stripping compared the whole header value with the installed value, so an
@@ -101,7 +103,8 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - **A pin change reaches pooled connections.** The pins were read at each TLS handshake, but a
   kept-alive connection that was checked against the old pins stayed in use. When the pin set
   changes, the handler from the parameterless constructor now sends new requests through a new
-  transport. A caller-supplied handler keeps its connections, and the layer logs a warning.
+  transport. The new transport uses the cookie container of the first one, so the cookies stay.
+  A caller-supplied handler keeps its connections, and the layer logs a warning.
 - **Initialization no longer fails if setting the version user property fails.** The SDK
   accepted the configuration first, so the error left the layer uninitialized, and every retry
   failed the same way. The error is now logged.

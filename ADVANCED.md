@@ -160,7 +160,7 @@ ApproovService.SetServiceMutator(new ApproovDefaultMessageSigning()
     .SetDefaultFactory(ApproovDefaultMessageSigning.GenerateDefaultSignatureParametersFactory()));
 ```
 
-The default factory covers `@method`, `@target-uri`, the token header and the trace header. It also covers `Authorization` and `Content-Type` when the request has them, and `Content-Length` when the content has a known length. It adds `created` and an `expires` 15 seconds later. The `created` and `expires` times use the Approov server time.
+The default factory covers `@method`, `@target-uri`, the token header and the trace header. It also covers `Authorization` and `Content-Type` when the request has them, and `Content-Length` when the content has a known length and the request is not chunked. It adds `created` and an `expires` 15 seconds later. The `created` and `expires` times use the Approov server time.
 
 Do not write a default port, for example `:443` for https, in a request URL. The package signs `@target-uri` from `Uri.AbsoluteUri`, which leaves out a default port and the fragment. A backend that rebuilds the URL in another form cannot check the signature.
 
@@ -303,6 +303,7 @@ The package substitutes a secure string only in an https request to a token-prot
 * If the fetch fails, the package writes the status name, for example `NO_NETWORK`, in place of the value, and the request goes ahead. `UNKNOWN_KEY` leaves the value as you wrote it.
 * A secret that a header or the URL cannot carry is not substituted. A warning names the header or the parameter.
 * A query parameter name is matched literally, and every occurrence is substituted.
+* The package does not encode a secret that it puts in the query. A `+` stays a `+`, and a backend that decodes the query as a form reads it as a space.
 
 Remove a registration with `RemoveSubstitutionHeader` or `RemoveSubstitutionQueryParam`.
 

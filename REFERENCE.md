@@ -54,7 +54,7 @@ The rules for `Initialize`:
 | `AddSubstitutionHeader(string header, string? requiredPrefix)` | Replaces the header value after the prefix with the secure string for that key. A `null` prefix is the same as `""`. |
 | `RemoveSubstitutionHeader(string header)` | Removes the substitution header. |
 | `GetSubstitutionHeaders()` | Returns a copy of the substitution headers and their prefixes, as `Dictionary<string, string>`. |
-| `AddSubstitutionQueryParam(string key)` | Replaces the value of each occurrence of the query parameter with the secure string for that key. The parameter name is matched literally. |
+| `AddSubstitutionQueryParam(string key)` | Replaces the value of each occurrence of the query parameter with the secure string for that key. The parameter name is matched literally. The secret is not encoded: a backend that decodes the query as a form reads a `+` as a space. |
 | `RemoveSubstitutionQueryParam(string key)` | Removes the substitution query parameter. |
 | `GetSubstitutionQueryParams()` | Returns a copy of the substitution query parameters, as `HashSet<string>`. |
 | `AddExclusionURLRegex(string pattern)` | Excludes the URLs that match the pattern from Approov processing. The pattern is also the removal key. |
@@ -190,7 +190,7 @@ These methods throw `InitializationFailureException` before any `Initialize`.
 |--------|-------------|
 | `ApproovDefaultMessageSigning()` | A signer with the `CLOSE_FAILURE` decisions and no factory. Set a factory before you install it. |
 | `ApproovDefaultMessageSigning.Combined()` | A signer with the `DEFAULT` decisions and a default factory that selects the install and the account signature. |
-| `ApproovDefaultMessageSigning.Combined(IApproovServiceMutator decisions)` | The same, with the decisions of `decisions`. Its `HandleInterceptorProcessedRequest` runs before signing, so the signature covers its changes. |
+| `ApproovDefaultMessageSigning.Combined(IApproovServiceMutator decisions)` | The same, with the decisions of `decisions`. Its `HandleInterceptorProcessedRequest` runs before signing, so the signature covers its changes. If that hook returns null, the request fails, as it does without `Combined`. |
 | `SetDefaultFactory(SignatureParametersFactory factory)` | Sets the factory for hosts with no factory of their own. Returns the signer. |
 | `PutHostFactory(string hostName, SignatureParametersFactory factory)` | Sets the factory for one host. Returns the signer. |
 | `GenerateDefaultSignatureParametersFactory()` | A factory that signs with the install key over `@method`, `@target-uri`, the token header, the trace header and, when present, `Authorization`, `Content-Length` and `Content-Type`. It adds `created`, an `expires` 15 s later, and an optional SHA-256 body digest. |
@@ -210,7 +210,7 @@ The members of `ApproovDefaultMessageSigning.SignatureParametersFactory`:
 | `SetAddCreated(bool addCreated)` | Adds the `created` parameter. |
 | `SetExpiresLifetime(long seconds)` | Adds `expires` at `created` plus `seconds`. A value of 0 or less adds no `expires`. |
 | `SetAddApproovTokenHeader(bool v)`, `SetAddApproovTraceIDHeader(bool v)` | Covers the token header and the trace header when the request has them. |
-| `AddOptionalHeaders(params string[] headers)` | Covers each header when the request has it. `Content-Length` is covered whenever the content has a known length. |
+| `AddOptionalHeaders(params string[] headers)` | Covers each header when the request has it. `Content-Length` is covered when the content has a known length and the request is not chunked. |
 | `SetBodyDigestConfig(string? bodyDigestAlgorithm, bool required)` | Sets the `Content-Digest` algorithm, or `null` for none. Another algorithm throws `ArgumentException`. With `required`, a request whose digest cannot be made fails. |
 | `BuildSignatureParameters(HttpRequestMessage request, ApproovRequestMutations changes)` | Builds the parameters for one request. The signer calls it. |
 

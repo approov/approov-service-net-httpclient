@@ -280,7 +280,9 @@ public class ApproovMessageHandler : DelegatingHandler
     /// requests go to a new transport, so that a pooled connection checked against the old
     /// pins is not used again. A replaced transport is kept until this handler is disposed:
     /// a request on it can still be reading its response, and its idle connections close at
-    /// its idle timeout. Pin changes are rare, so few transports are kept.
+    /// its idle timeout. Pin changes are rare, so few transports are kept. Each new transport
+    /// gets the cookie container of the first one, so that a pin change keeps the cookies.
+    /// The iOS handler uses the cookie storage of the system, so it needs no container.
     /// </summary>
     private sealed class PinGenerationTransport : HttpMessageHandler
     {
@@ -288,6 +290,7 @@ public class ApproovMessageHandler : DelegatingHandler
         private readonly object _lock = new();
         private readonly List<HttpMessageInvoker> _replaced = new();
         private HttpMessageInvoker? _current;
+        private System.Net.CookieContainer? _cookies;
         private long _generation;
         private bool _disposed;
 
@@ -311,11 +314,29 @@ public class ApproovMessageHandler : DelegatingHandler
                         ApproovService.Log(ApproovLogLevel.Debug,
                             "Approov pins changed: new transport for new connections");
                     }
-                    _current = new HttpMessageInvoker(_factory(), disposeHandler: true);
+                    _current = new HttpMessageInvoker(ShareCookies(_factory()), disposeHandler: true);
                     _generation = generation;
                 }
                 return _current;
             }
+        }
+
+        // Called under _lock, before the new handler sends a request: a cookie container
+        // cannot change after that.
+        private HttpMessageHandler ShareCookies(HttpMessageHandler handler)
+        {
+            switch (handler)
+            {
+                case HttpClientHandler h when h.UseCookies:
+                    if (_cookies == null) _cookies = h.CookieContainer;
+                    else h.CookieContainer = _cookies;
+                    break;
+                case SocketsHttpHandler h when h.UseCookies:
+                    if (_cookies == null) _cookies = h.CookieContainer;
+                    else h.CookieContainer = _cookies;
+                    break;
+            }
+            return handler;
         }
 
         protected override void Dispose(bool disposing)
