@@ -24,7 +24,8 @@ public class ApproovServiceVersionTelemetryTests : IDisposable
     public void Initialize_RealConfig_SetsUserPropertyWithVersion()
     {
         ApproovService.Initialize("dummy-config");
-        Assert.Equal("approov-service-maui/3.5.5", ApproovService.LastUserProperty);
+        Assert.Equal("approov-service-maui/" + ApproovService.Version, ApproovService.LastUserProperty);
+        Assert.Equal("3.7.1", ApproovService.Version);
     }
 
     [Fact]
@@ -43,6 +44,6 @@ public class ApproovServiceVersionTelemetryTests : IDisposable
             dir = dir.Parent;
         Assert.NotNull(dir);
         string changelog = File.ReadAllText(Path.Combine(dir!.FullName, "CHANGELOG.md"));
-        Assert.Contains("[3.5.5]", changelog);
+        Assert.Contains("[" + ApproovService.Version + "]", changelog);
     }
 }

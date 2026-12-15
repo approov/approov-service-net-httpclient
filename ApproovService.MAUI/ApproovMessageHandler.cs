@@ -154,9 +154,9 @@ public class ApproovMessageHandler : DelegatingHandler
         HttpMethod method = rewriteToGet ? HttpMethod.Get : previous.Method;
         bool sameOrigin = previous.RequestUri != null
             && IsSameOrigin(previous.RequestUri, redirectUri);
-        if (!sameOrigin)
-            redirectUri = RemoveSubstitutionQueryParameters(redirectUri);
 
+        // The target URL is left exactly as the server sent it (spec 7.3): the layer never
+        // rewrites it, and its query is the server's, so no value in it is looked up.
         var redirected = new HttpRequestMessage(method, redirectUri)
         {
             Version = previous.Version,
@@ -165,10 +165,14 @@ public class ApproovMessageHandler : DelegatingHandler
         foreach (var option in previous.Options)
             redirected.Options.Set(
                 new HttpRequestOptionsKey<object?>(option.Key), option.Value);
-        redirected.Options.Set(ApproovService.SkipSubstitutionsOption, true);
+        redirected.Options.Set(ApproovService.ServerQueryOption, true);
 
-        var (tokenHeader, _) = ApproovService.GetApproovTokenHeader();
-        string? traceHeader = ApproovService.GetApproovTraceIDHeader();
+        // The protection record of the previous hop travels in the options, so the Approov
+        // pipeline strips what it added (the token and trace headers, the signatures and each
+        // substituted value, restored to the app's placeholder) and then protects the target
+        // as a new request. The signature headers are removed here as well, as before.
+        string tokenHeader = ApproovService.GetTokenHeader();
+        string? traceHeader = ApproovService.GetTraceIDHeader();
         var strippedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             tokenHeader,
@@ -185,14 +189,14 @@ public class ApproovMessageHandler : DelegatingHandler
         }
         if (!sameOrigin)
         {
+            // the app's credentials are not sent to another origin, as with the framework's
+            // own redirect handling; the app's secure string placeholders stay, and are
+            // substituted only if the target is a protected channel
             strippedHeaders.Add("Authorization");
             strippedHeaders.Add("Proxy-Authorization");
             strippedHeaders.Add("Cookie");
             string? bindingHeader = ApproovService.GetBindingHeader();
             if (bindingHeader != null) strippedHeaders.Add(bindingHeader);
-            foreach (string substitutionHeader in
-                ApproovService.GetSubstitutionHeaders().Keys)
-                strippedHeaders.Add(substitutionHeader);
         }
 
         foreach (var header in previous.Headers)
@@ -231,26 +235,6 @@ public class ApproovMessageHandler : DelegatingHandler
         }
 
         return redirected;
-    }
-
-    private static Uri RemoveSubstitutionQueryParameters(Uri uri)
-    {
-        HashSet<string> substitutionKeys = ApproovService.GetSubstitutionQueryParams();
-        if (substitutionKeys.Count == 0 || string.IsNullOrEmpty(uri.Query)) return uri;
-
-        string rawQuery = uri.Query.TrimStart('?');
-        string[] retained = rawQuery.Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Where(part =>
-            {
-                string encodedName = part.Split('=', 2)[0];
-                return !substitutionKeys.Contains(Uri.UnescapeDataString(encodedName));
-            })
-            .ToArray();
-        if (retained.Length == rawQuery.Split('&',
-                StringSplitOptions.RemoveEmptyEntries).Length)
-            return uri;
-
-        return new UriBuilder(uri) { Query = string.Join("&", retained) }.Uri;
     }
 
     private static bool IsSameOrigin(Uri first, Uri second)

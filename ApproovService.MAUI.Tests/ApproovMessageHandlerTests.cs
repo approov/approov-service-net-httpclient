@@ -263,6 +263,7 @@ public class ApproovMessageHandlerTests : IDisposable
     public async Task SendAsync_ShouldRetryDecision_ThrowsRetryableErrorWithoutSending()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoNetwork, Token = "" };
         var inner = new FakeHandler(HttpStatusCode.OK);
@@ -279,6 +280,7 @@ public class ApproovMessageHandlerTests : IDisposable
     public async Task SendAsync_ShouldFailDecision_ThrowsApproovException()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.Rejected, ARC = "ARC1", RejectionReasons = "r1" };
         var inner = new FakeHandler(HttpStatusCode.OK);
@@ -288,13 +290,15 @@ public class ApproovMessageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task SendAsync_NotInitialized_ThrowsInitializationFailureException()
+    public async Task SendAsync_NotInitialized_SendsRequestUntouched()
     {
+        // 3.7 spec 5.7(f): a request before any Initialize goes out without Approov processing
         var inner = new FakeHandler(HttpStatusCode.OK);
         var handler = new ApproovMessageHandler(inner, automaticRedirectsAlreadyDisabled: true);
         var client = new HttpClient(handler);
-        await Assert.ThrowsAsync<InitializationFailureException>(
-            () => client.GetAsync("https://example.com"));
+        var response = await client.GetAsync("https://example.com");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(inner.Reached);
     }
 
     [Fact]
@@ -337,6 +341,7 @@ public class ApproovMessageHandlerTests : IDisposable
     public async Task SendAsync_Redirect_ReprocessesFinalUriWithoutStaleApproovHeaders()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.SetServiceMutator(Approov.Util.Sig.ApproovDefaultMessageSigning.Combined());
         SetInstallSignatureResult();
         ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
         {
@@ -399,12 +404,15 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.True(inner.Requests[0].Headers.Contains("Authorization"));
         Assert.True(inner.Requests[0].Headers.Contains("X-Api-Key"));
         Assert.False(inner.Requests[1].Headers.Contains("Authorization"));
-        Assert.False(inner.Requests[1].Headers.Contains("X-Api-Key"));
+        // 3.7 spec 7.3: the secret is stripped and the app's placeholder restored; the target
+        // is not an Approov API, so the placeholder goes out as the app wrote it
+        Assert.Equal("secure-string-key",
+            Assert.Single(inner.Requests[1].Headers.GetValues("X-Api-Key")));
         Assert.Equal(1, ApproovService.SecureStringCallCount);
     }
 
     [Fact]
-    public async Task SendAsync_SameOriginRedirect_DoesNotSubstituteResolvedSecretAgain()
+    public async Task SendAsync_SameOriginRedirect_SubstitutesFromPlaceholderNotFromSecret()
     {
         ApproovService.Initialize("dummy-config");
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -417,8 +425,11 @@ public class ApproovMessageHandlerTests : IDisposable
 
         var response = await client.SendAsync(request);
 
+        // 3.7 spec 7.3: the redirect is protected as a new request from the app's placeholder,
+        // so the key (never the secret) is looked up again for the second hop
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(1, ApproovService.SecureStringCallCount);
+        Assert.Equal(2, ApproovService.SecureStringCallCount);
+        Assert.Equal("secure-string-key", ApproovService.LastSecureStringKey);
         Assert.Equal(2, inner.Requests.Count);
         Assert.Equal("stub-secret",
             Assert.Single(inner.Requests[1].Headers.GetValues("X-Api-Key")));
@@ -444,7 +455,7 @@ public class ApproovMessageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task SendAsync_CrossOriginRedirect_StripsSubstitutionQueryParameters()
+    public async Task SendAsync_CrossOriginRedirect_LeavesServerQueryUntouched()
     {
         ApproovService.Initialize("dummy-config");
         ApproovService.AddSubstitutionQueryParam("api_key");
@@ -459,10 +470,11 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, ApproovService.SecureStringCallCount);
         Assert.Equal(2, inner.Requests.Count);
+        // 3.7 spec 7.3: the layer never rewrites the Location URL, and the server's query is
+        // not the app's, so no value in it is looked up
         string finalQuery = Uri.UnescapeDataString(
             inner.Requests[1].RequestUri!.Query);
-        Assert.DoesNotContain("api_key", finalQuery,
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("api_key=reflected", finalQuery);
         Assert.Contains("keep=a b", finalQuery);
         Assert.Contains("encoded-name=value", finalQuery);
     }

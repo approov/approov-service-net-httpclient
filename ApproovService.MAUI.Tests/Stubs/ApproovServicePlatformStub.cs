@@ -58,6 +58,12 @@ public static partial class ApproovService
     internal static string? FetchConfigResult = null;
     internal static int FetchConfigCallCount = 0;
 
+    // 3.7: install attributes, server time and forced debug logging
+    internal static string? LastInstallAttrs = null;
+    internal static long? ServerAdjustedTimeMS = null;
+    internal static Exception? ServerAdjustedTimeException = null;
+    internal static bool DebugLoggingForced = false;
+
     // New: pinning controls
     internal static string? PinsJson = null;
     internal static string? LastPinType = null;
@@ -117,7 +123,26 @@ public static partial class ApproovService
         PinsCallCount = 0;
         PublicKeyBytes = null;
         ExtractReturnsNull = false;
+        LastInstallAttrs = null;
+        ServerAdjustedTimeMS = null;
+        ServerAdjustedTimeException = null;
+        DebugLoggingForced = false;
     }
+
+    // Makes hosts Approov API domains (keys of the SDK pin set) with no pins of their own.
+    // A token fetch failure is decided by the mutator only for a listed host (spec 1.3).
+    internal static void ListHosts(params string[] hosts)
+        => PinsJson = "{" + string.Join(",", hosts.Select(h => $"\"{h}\":[]")) + "}";
+
+    private static partial void PlatformSetInstallAttrsInToken(string attrs) => LastInstallAttrs = attrs;
+
+    private static partial long PlatformGetServerAdjustedCurrentTimeMS()
+    {
+        if (ServerAdjustedTimeException != null) throw ServerAdjustedTimeException;
+        return ServerAdjustedTimeMS ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    }
+
+    private static partial bool PlatformIsDebugLoggingForced() => DebugLoggingForced;
 
     private static partial bool PlatformInitializeSdk(string config, string? comment)
     {

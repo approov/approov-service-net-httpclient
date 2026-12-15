@@ -23,6 +23,7 @@ public class ApproovServiceStatusIfNoTokenTests : IDisposable
     public void UseApproovStatusIfNoToken_Disabled_ReturnsRetry()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         // Flag off by default
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoNetwork, Token = "" };
@@ -32,24 +33,28 @@ public class ApproovServiceStatusIfNoTokenTests : IDisposable
     }
 
     [Fact]
-    public void UseApproovStatusIfNoToken_Enabled_DefaultNetworkFailureStillReturnsRetry()
+    public void UseApproovStatusIfNoToken_Enabled_NetworkFailureProceedsWithStatus()
     {
+        // 3.7 spec 4.2: with the flag on, CLOSE_FAILURE lets a network failure proceed with
+        // the status in the token header instead of aborting, as in 3.5.8.
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.SetUseApproovStatusIfNoToken(true);
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoNetwork, Token = "" };
         var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
         var response = ApproovService.UpdateRequestWithApproov(req);
-        Assert.Equal(ApproovFetchDecision.ShouldRetry, response.Decision);
-        Assert.False(response.Request!.Headers.Contains("Approov-Token"));
+        Assert.Equal(ApproovFetchDecision.ShouldProceed, response.Decision);
+        Assert.Equal("NO_NETWORK", string.Join("", response.Request!.Headers.GetValues("Approov-Token")));
     }
 
     [Fact]
     public void UseApproovStatusIfNoToken_CustomMutatorAllowsNetworkFailure_InjectsUppercaseStatus()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.SetUseApproovStatusIfNoToken(true);
-        ApproovService.SetApproovTokenHeader("Approov-Token", "Status ");
+        ApproovService.SetTokenHeader("Approov-Token", "Status ");
         ApproovService.SetServiceMutator(new AllowStatusMutator());
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoNetwork, Token = "" };
@@ -66,6 +71,7 @@ public class ApproovServiceStatusIfNoTokenTests : IDisposable
     public void UseApproovStatusIfNoToken_NoApproovService_InjectsUppercaseStatusByDefault()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.SetUseApproovStatusIfNoToken(true);
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoApproovService, Token = "" };

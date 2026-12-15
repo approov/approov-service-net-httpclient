@@ -82,7 +82,6 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
     [Theory]
     [InlineData(ApproovTokenFetchStatus.NoApproovService)]
     [InlineData(ApproovTokenFetchStatus.UnknownUrl)]
-    [InlineData(ApproovTokenFetchStatus.UnprotectedUrl)]
     public void UpdateRequest_UnprotectedStatus_ReturnsOriginalBeforeSubstitutionAndPostMutation(
         ApproovTokenFetchStatus status)
     {
@@ -119,6 +118,39 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
     }
 
     [Fact]
+    public void UpdateRequest_SecretsOnlyApi_SubstitutesSecureStringsWithoutApproovHeaders()
+    {
+        // 3.7 spec 1.5: UNPROTECTED_URL is a secrets-only API (-noApproovToken). It receives
+        // its secure strings and no token or trace header; the app's own headers stay.
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionHeader("X-Api-Key", null);
+        ApproovService.AddSubstitutionQueryParam("api_key");
+        var mutator = new CapturingDefaultMutator();
+        ApproovService.SetServiceMutator(mutator);
+        ApproovService.NextFetchResult = new StubTokenFetchResult
+        {
+            Status = ApproovTokenFetchStatus.UnprotectedUrl,
+            Token = "must-not-use",
+            TraceID = "must-not-use"
+        };
+        var req = new HttpRequestMessage(HttpMethod.Post,
+            new Uri("https://example.com/api?api_key=query-placeholder"));
+        req.Headers.Add("Approov-Token", "original-token");
+        req.Headers.Add("X-Api-Key", "header-placeholder");
+
+        var response = ApproovService.UpdateRequestWithApproov(req);
+
+        Assert.Equal(ApproovFetchDecision.ShouldProceed, response.Decision);
+        Assert.Equal("https://example.com/api?api_key=stub-secret",
+            response.Request!.RequestUri!.AbsoluteUri);
+        Assert.Equal("stub-secret", string.Join("", response.Request.Headers.GetValues("X-Api-Key")));
+        Assert.Equal("original-token",
+            string.Join("", response.Request.Headers.GetValues("Approov-Token")));
+        Assert.False(response.Request.Headers.Contains("Approov-TraceID"));
+        Assert.Equal(1, mutator.ProcessedCallCount);
+    }
+
+    [Fact]
     public void UpdateRequest_ConfigChanged_FetchesDynamicConfigBeforeProceeding()
     {
         ApproovService.Initialize("dummy-config");
@@ -139,7 +171,7 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
     }
 
     [Fact]
-    public void UpdateRequest_ForceApplyPins_RefreshesPinsAndReturnsRetry()
+    public void UpdateRequest_ForceApplyPins_RefreshesPinsAndProceeds()
     {
         ApproovService.Initialize("dummy-config");
         ApproovService.PinsJson = "{\"example.com\":[\"new-pin\"]}";
@@ -153,17 +185,20 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
         var response = ApproovService.UpdateRequestWithApproov(
             new HttpRequestMessage(HttpMethod.Get, "https://example.com"));
 
-        Assert.Equal(ApproovFetchDecision.ShouldRetry, response.Decision);
-        Assert.IsType<NetworkingErrorException>(response.Error);
+        // 3.7: pins are read from the SDK at every handshake, so the request continues and
+        // its connection is checked against the refreshed pins (okhttp rebuilds and continues)
+        Assert.Equal(ApproovFetchDecision.ShouldProceed, response.Decision);
         Assert.Equal(1, ApproovService.PinsCallCount);
         Assert.Equal("public-key-sha256", ApproovService.LastPinType);
-        Assert.False(response.Request!.Headers.Contains("Approov-Token"));
+        Assert.Equal("token-123", string.Join("", response.Request!.Headers.GetValues("Approov-Token")));
     }
 
     [Fact]
-    public void UpdateRequest_DefaultSignerSignsTokenAndTraceHeaders()
+    public void UpdateRequest_InstalledSignerSignsTokenAndTraceHeaders()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.SetServiceMutator(new Approov.Util.Sig.ApproovDefaultMessageSigning()
+            .SetDefaultFactory(Approov.Util.Sig.ApproovDefaultMessageSigning.GenerateDefaultSignatureParametersFactory()));
         using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         ApproovService.InstallSignatureResult = Convert.ToBase64String(
             ec.SignData(new byte[] { 1, 2, 3 }, HashAlgorithmName.SHA256,
@@ -211,6 +246,7 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
     public void UpdateRequest_RejectedResult_ReturnsFailAndStoresLastArc()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.NextFetchResult = new StubTokenFetchResult
         {
             Status = ApproovTokenFetchStatus.Rejected,
@@ -235,8 +271,11 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
 
         var response = ApproovService.UpdateRequestWithApproov(req);
 
+        // 3.7 spec 1.6.1 (decision D2): an exception from the app's own hook fails the request
+        // with the platform network exception, naming the hook, with the original as inner
         Assert.Equal(ApproovFetchDecision.ShouldFail, response.Decision);
-        Assert.IsType<InvalidOperationException>(response.Error);
+        var error = Assert.IsType<HttpRequestException>(response.Error);
+        Assert.IsType<InvalidOperationException>(error.InnerException);
     }
 
     [Fact]

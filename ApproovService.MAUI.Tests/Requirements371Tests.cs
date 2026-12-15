@@ -416,11 +416,15 @@ public class Requirements371Tests : IDisposable
     [Fact]
     public async Task P20c_C7_SPEC1_4_QueryKeyIsMatchedAsLiteralString()
     {
+        // The key is matched literally against the query the stack sends: no case folding, no
+        // prefix or suffix match. (.NET Uri itself decodes an escaped unreserved character such
+        // as %65 before sending, so that case is the stack's normalisation, not the layer's.)
         Init();
         ApproovService.AddSubstitutionQueryParam("key");
-        var (rec, _, err) = await Send(Get("https://api.listed.com/p?k%65y=api_key"));
+        var (rec, _, err) = await Send(Get("https://api.listed.com/p?KEY=api_key&keys=api_key&akey=api_key"));
         Assert.Null(err);
         Assert.Equal(0, ApproovService.SecureStringCallCount);
+        Assert.Equal("?KEY=api_key&keys=api_key&akey=api_key", rec.Requests[0].Uri.Query);
     }
 
     // ---------------- D: pinning ----------------
