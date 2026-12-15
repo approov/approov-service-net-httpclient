@@ -180,7 +180,7 @@ These methods throw `InitializationFailureException` before any `Initialize`.
 * The pin set is looked up by the exact host. Case is ignored and one trailing dot is ignored. A key is never a pattern, so a domain's pins do not apply to its subdomains.
 * A listed host with no pins uses the Managed Trust Roots under `*`. If there are none, the connection uses OS trust and the layer logs one warning for that host.
 * If the pins cannot be read, the connection uses OS trust and the layer logs an error that names the host.
-* A connection that fails the pin check fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler` this is `HttpRequestException`. On Android and iOS the type comes from `AndroidMessageHandler` and `NSUrlSessionHandler`. The layer does not throw `PinningErrorException`.
+* A connection that fails the pin check fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler`, and on Android, this is `HttpRequestException`. On iOS the type comes from `NSUrlSessionHandler`. The layer does not throw `PinningErrorException`.
 * The platform certificate validation runs first. The pin check cannot accept a certificate that the platform rejects.
 * The layer checks the pins inside the TLS certificate callback, and that callback is the trust decision for the connection. The layer does not consult `HandlePinningShouldProcessRequest`, so a mutator cannot turn off pinning. This is a decision of this package.
 
@@ -273,7 +273,7 @@ Every exception class derives from `ApproovException`, which derives from `Syste
 
 The layer also lets these .NET exceptions reach the app:
 
-* `HttpRequestException`: a pin failure with `SocketsHttpHandler`, a hook failure, an app abort, or a redirect body that cannot be sent again.
+* `HttpRequestException`: a pin failure with `SocketsHttpHandler` or on Android, a hook failure, an app abort, or a redirect body that cannot be sent again.
 * `InvalidOperationException`: a required body digest that cannot be made, or an unsupported signature algorithm.
 * `NotSupportedException`: the synchronous `HttpClient.Send`.
 * `ArgumentException`: an `ApproovMessageHandler` constructor with an unsupported handler, or an unsupported body digest algorithm.

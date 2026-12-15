@@ -324,7 +324,7 @@ The rules:
 
 * The platform validation of the certificate runs first. The package cannot accept a certificate that the platform rejects.
 * On Android, the package checks the certificate chain that the platform validated. On iOS, it evaluates the native `SecTrust` and then checks its chain.
-* A connection that fails the check fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler` this is `HttpRequestException`. On Android and iOS the type comes from `AndroidMessageHandler` and `NSUrlSessionHandler`.
+* A connection that fails the check fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler`, and on Android, this is `HttpRequestException`. On iOS the type comes from `NSUrlSessionHandler`.
 * If the pins cannot be read, the connection relies on OS trust, and the package logs an error that names the host.
 * A domain with no pins and no Managed Trust Roots relies on OS trust, with one warning for that host.
 * A mutator cannot turn off the check. The package does not consult `HandlePinningShouldProcessRequest`, because the check runs in the TLS certificate callback, which is the trust decision for the connection.

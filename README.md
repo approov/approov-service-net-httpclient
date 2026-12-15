@@ -142,7 +142,7 @@ By default, a failed token fetch to one of your API domains fails the request, a
 * `RejectionException` when the app or device failed attestation. It carries the ARC and the rejection reasons.
 * `PermanentException` for the other failures.
 
-A connection that fails validation fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler` this is `HttpRequestException`. On Android and iOS the type comes from `AndroidMessageHandler` and `NSUrlSessionHandler`. [What happens by default](ADVANCED.md#what-happens-by-default) lists each status, and [service mutators](ADVANCED.md#service-mutators) change these decisions.
+A connection that fails validation fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler`, and on Android, this is `HttpRequestException`. On iOS the type comes from `NSUrlSessionHandler`. [What happens by default](ADVANCED.md#what-happens-by-default) lists each status, and [service mutators](ADVANCED.md#service-mutators) change these decisions.
 
 Use the asynchronous API. The synchronous `HttpClient.Send` throws `NotSupportedException`, so that no request goes out without its token, signature or secure strings. WebSockets are not supported.
 
