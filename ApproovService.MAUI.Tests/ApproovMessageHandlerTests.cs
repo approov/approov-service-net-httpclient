@@ -301,6 +301,90 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.True(inner.Reached);
     }
 
+    // Requirements section 4 "Dynamic Pinning Updates" and spec 2.4: a connection checked
+    // against old pins must not carry requests after the pins change. .NET gives the layer no
+    // access to the certificate of a pooled connection, so the transport the layer owns is
+    // replaced, and its pooled connections are no longer used.
+    [Fact]
+    public async Task OwnedTransport_PinSetChanges_NextRequestUsesANewTransport()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+
+        await client.GetAsync("https://example.com/1");
+        await client.GetAsync("https://example.com/2");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-b\"]}";
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "t", IsForceApplyPins = true });
+        await client.GetAsync("https://example.com/3");
+        await client.GetAsync("https://example.com/4");
+
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(2, transports[0].Requests);
+        Assert.Equal(2, transports[1].Requests);
+    }
+
+    [Fact]
+    public async Task OwnedTransport_ForceApplyPinsWithTheSamePins_KeepsTheTransport()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+
+        await client.GetAsync("https://example.com/1");
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "t", IsForceApplyPins = true });
+        await client.GetAsync("https://example.com/2");
+
+        Assert.Single(transports);
+    }
+
+    [Fact]
+    public async Task OwnedTransport_FirstPinsArriveAfterTheFirstRequest_NextRequestUsesANewTransport()
+    {
+        // spec 2.4: the 3.7.0 SDK can return no pins until the first token fetch. A connection
+        // made on OS trust alone must not carry requests once the pins are known.
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{}";
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+
+        await client.GetAsync("https://example.com/1");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        await client.GetAsync("https://example.com/2");
+        await client.GetAsync("https://example.com/3");
+
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(2, transports[1].Requests);
+    }
+
+    [Fact]
+    public async Task CallerSuppliedTransport_PinSetChanges_LogsAWarningOnce()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        var inner = new CountingTransport();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+
+        await client.GetAsync("https://example.com/1");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-b\"]}";
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "t", IsForceApplyPins = true });
+        await client.GetAsync("https://example.com/2");
+        await client.GetAsync("https://example.com/3");
+
+        Assert.Equal(3, inner.Requests);
+        Assert.Single(ApproovService.LogLines, l => l.StartsWith("[Warning]")
+            && l.Contains("caller-supplied handler") && l.Contains("pins changed"));
+    }
+
     [Fact]
     public void ApproovHttpClient_DefaultCtor_UsesApproovMessageHandler()
     {
@@ -721,6 +805,19 @@ public class ApproovMessageHandlerTests : IDisposable
             var response = _respond(request, hop);
             response.RequestMessage = request;
             return Task.FromResult(response);
+        }
+    }
+
+    private sealed class CountingTransport : HttpMessageHandler
+    {
+        private int _requests;
+        internal int Requests => _requests;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requests);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request });
         }
     }
 

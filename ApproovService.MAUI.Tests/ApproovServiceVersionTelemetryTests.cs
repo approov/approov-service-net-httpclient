@@ -29,6 +29,19 @@ public class ApproovServiceVersionTelemetryTests : IDisposable
     }
 
     [Fact]
+    public void Initialize_SetUserPropertyThrows_StillInitializes()
+    {
+        // The SDK already accepted the configuration. The version telemetry is not part of
+        // initialization, so its failure must not leave the layer uninitialized for good.
+        ApproovService.UserPropertyShouldThrow = true;
+
+        ApproovService.Initialize("dummy-config");
+
+        Assert.True(ApproovService.IsApproovProtectionEnabled());
+        Assert.Equal(1, ApproovService.InitCallCount);
+    }
+
+    [Fact]
     public void Initialize_BypassMode_DoesNotSetUserProperty()
     {
         ApproovService.Initialize("");

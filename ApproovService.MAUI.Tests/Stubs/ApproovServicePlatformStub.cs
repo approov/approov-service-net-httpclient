@@ -25,6 +25,7 @@ public static partial class ApproovService
 
     // New: user-property tracking (for telemetry tests)
     internal static string? LastUserProperty = null;
+    internal static bool UserPropertyShouldThrow = false;
 
     // New: data-hash tracking (for binding header tests)
     internal static int SetDataHashCallCount = 0;
@@ -35,6 +36,8 @@ public static partial class ApproovService
 
     // New: secure-string result override (for substitution edge-case tests)
     internal static StubTokenFetchResult? NextSecureStringResult = null;
+    // When set, answers every secure string fetch (after NextSecureStringResult).
+    internal static Func<string, StubTokenFetchResult>? SecureStringResultFor = null;
     internal static int SecureStringCallCount = 0;
     internal static string? LastSecureStringKey = null;
     internal static string? LastSecureStringNewDef = null;
@@ -94,6 +97,8 @@ public static partial class ApproovService
         LastInitComment = null;
         LastInitCommentWasNull = false;
         LastUserProperty = null;
+        UserPropertyShouldThrow = false;
+        SecureStringResultFor = null;
         SetDataHashCallCount = 0;
         LastDataHashValue = null;
         BlockTokenFetch = false;
@@ -164,6 +169,7 @@ public static partial class ApproovService
 
     private static partial void PlatformSetUserProperty(string property)
     {
+        if (UserPropertyShouldThrow) throw new InvalidOperationException("stub setUserProperty failure");
         LastUserProperty = property;
     }
 
@@ -186,6 +192,7 @@ public static partial class ApproovService
         LastSecureStringKey = key;
         LastSecureStringNewDef = newDef;
         if (NextSecureStringResult != null) { var r = NextSecureStringResult; NextSecureStringResult = null; return r; }
+        if (SecureStringResultFor != null) return SecureStringResultFor(key);
         return new StubTokenFetchResult { Status = ApproovTokenFetchStatus.Success, SecureString = "stub-secret" };
     }
 

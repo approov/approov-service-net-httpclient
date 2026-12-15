@@ -167,7 +167,9 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
 
         Assert.Equal(ApproovFetchDecision.ShouldProceed, response.Decision);
         Assert.Equal(1, ApproovService.FetchConfigCallCount);
-        Assert.Equal(0, ApproovService.PinsCallCount);
+        // a configuration change can change the pins, so they are read again (okhttp
+        // rebuildPins), and a changed pin set retires the transport the layer owns
+        Assert.Equal(1, ApproovService.PinsCallCount);
     }
 
     [Fact]

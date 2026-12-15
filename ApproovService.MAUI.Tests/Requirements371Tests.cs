@@ -722,4 +722,221 @@ public class Requirements371Tests : IDisposable
         Assert.False(rec.Requests[0].Headers.ContainsKey("Approov-Token"));
         Assert.Equal(0, ApproovService.FetchCallCount);
     }
+
+    // ---------------- A4: per-status tables (TESTING_REQUIREMENTS section 3, T37-27) ----------------
+
+    public static IEnumerable<object[]> TokenTableRows()
+    {
+        foreach (ApproovTokenFetchStatus status in Enum.GetValues<ApproovTokenFetchStatus>())
+            foreach (bool alwaysProceed in new[] { false, true })
+                foreach (bool statusIfNoToken in new[] { false, true })
+                    foreach (bool listed in new[] { true, false })
+                        yield return new object[] { status, alwaysProceed, statusIfNoToken, listed };
+    }
+
+    // (a) One row per token fetch status, with header and query placeholders, signing on and
+    // the secure string fetch returning SUCCESS. Each row asserts abort or delivery on the wire.
+    [Theory]
+    [MemberData(nameof(TokenTableRows))]
+    public async Task A4a_T37_27_TokenStatusTable(ApproovTokenFetchStatus status,
+        bool alwaysProceed, bool statusIfNoToken, bool listed)
+    {
+        Init();
+        ApproovService.SetUseApproovStatusIfNoToken(statusIfNoToken);
+        ApproovService.AddSubstitutionHeader("X-Key", null);
+        ApproovService.AddSubstitutionQueryParam("k");
+        ApproovService.SetServiceMutator(new ApproovDefaultMessageSigning(alwaysProceed
+                ? IApproovServiceMutator.ALWAYS_PROCEED : IApproovServiceMutator.CLOSE_FAILURE)
+            .SetDefaultFactory(ApproovDefaultMessageSigning.GenerateDefaultSignatureParametersFactory()));
+        ApproovService.InstallSignatureResult = DerSignature();
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+        {
+            Status = status,
+            Token = status == ApproovTokenFetchStatus.Success ? "tok" : "",
+            TraceID = "trace-1"
+        });
+        string host = listed ? "api.listed.com" : "other.example";
+
+        var (rec, _, err) = await Send(Get($"https://{host}/p?k=key-q", ("X-Key", "key-h")));
+
+        bool success = status == ApproovTokenFetchStatus.Success;
+        bool secretsOnly = status == ApproovTokenFetchStatus.UnprotectedUrl;
+        bool unknown = status == ApproovTokenFetchStatus.UnknownUrl;
+        bool failure = !success && !secretsOnly && !unknown;
+        bool network = ApproovServiceMutatorDefault.IsNetworkFailure(status);
+        bool aborted = failure && listed && !alwaysProceed
+            && status != ApproovTokenFetchStatus.NoApproovService
+            && !(statusIfNoToken && network);
+
+        if (aborted)
+        {
+            Type expected = status == ApproovTokenFetchStatus.Rejected ? typeof(RejectionException)
+                : network ? typeof(NetworkingErrorException) : typeof(PermanentException);
+            Assert.NotNull(err);
+            Assert.IsType(expected, err);
+            Assert.Empty(rec.Requests);
+            return;
+        }
+
+        Assert.Null(err);
+        var wire = Assert.Single(rec.Requests);
+        string query = Uri.UnescapeDataString(wire.Uri.Query);
+        // spec 2.3, 1.5: a BAD_URL request that proceeds gets no Approov change at all
+        // (okhttp release/3.7.1 ApproovService.java:1852). The requirements table lists it
+        // with the other failure statuses, and the spec is the more specific rule.
+        bool badUrl = status == ApproovTokenFetchStatus.BadUrl;
+        bool tokenHeaders = success || (failure && listed && !badUrl);
+        bool secrets = success || secretsOnly;
+
+        if (!tokenHeaders)
+        {
+            Assert.False(wire.Headers.ContainsKey("Approov-Token"));
+            Assert.False(wire.Headers.ContainsKey("Approov-TraceID"));
+            Assert.False(wire.Headers.ContainsKey("Signature"));
+            Assert.False(wire.Headers.ContainsKey("Signature-Input"));
+        }
+        else
+        {
+            string expectedToken = success ? "tok"
+                : statusIfNoToken ? ApproovService.StatusToString(status) : "";
+            Assert.True(wire.Headers.ContainsKey("Approov-Token"));
+            Assert.Equal(expectedToken, wire.Headers["Approov-Token"]);
+            Assert.Equal("trace-1", wire.Headers["Approov-TraceID"]);
+            // spec 1.3, 3.4: a proceeding failure is signed over the token header as sent
+            Assert.True(wire.Headers.ContainsKey("Signature"));
+            Assert.True(wire.Headers.ContainsKey("Signature-Input"));
+        }
+        Assert.Equal(secrets ? "stub-secret" : "key-h", wire.Headers["X-Key"]);
+        Assert.Equal(secrets ? "?k=stub-secret" : "?k=key-q", query);
+    }
+
+    public static IEnumerable<object[]> SecureStringTableRows()
+    {
+        foreach (ApproovTokenFetchStatus status in Enum.GetValues<ApproovTokenFetchStatus>())
+            foreach (bool alwaysProceed in new[] { false, true })
+                foreach (var token in new[] { ApproovTokenFetchStatus.Success, ApproovTokenFetchStatus.UnprotectedUrl })
+                    yield return new object[] { status, alwaysProceed, token };
+    }
+
+    // (b) One row per secure string status, on a token-protected and a secrets-only request.
+    // Nothing is thrown, and each value on the wire is the secret, the app's value or the
+    // status name after any prefix.
+    [Theory]
+    [MemberData(nameof(SecureStringTableRows))]
+    public async Task A4b_T37_27_SecureStringStatusTable(ApproovTokenFetchStatus status,
+        bool alwaysProceed, ApproovTokenFetchStatus tokenStatus)
+    {
+        Init();
+        ApproovService.AddSubstitutionHeader("X-Key", null);
+        ApproovService.AddSubstitutionHeader("Authorization", "Bearer ");
+        ApproovService.AddSubstitutionQueryParam("k");
+        ApproovService.SetServiceMutator(alwaysProceed
+            ? IApproovServiceMutator.ALWAYS_PROCEED : IApproovServiceMutator.CLOSE_FAILURE);
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = tokenStatus, Token = tokenStatus == ApproovTokenFetchStatus.Success ? "tok" : "" });
+        ApproovService.SecureStringResultFor = _ => new StubTokenFetchResult
+            { Status = status, SecureString = status == ApproovTokenFetchStatus.Success ? "secret" : null };
+
+        var (rec, _, err) = await Send(Get("https://api.listed.com/p?k=key-q",
+            ("X-Key", "key-h"), ("Authorization", "Bearer key-a")));
+
+        Assert.Null(err);
+        var wire = Assert.Single(rec.Requests);
+        string name = ApproovService.StatusToString(status);
+        (string plain, string prefixed, string query) = status switch
+        {
+            ApproovTokenFetchStatus.Success => ("secret", "Bearer secret", "secret"),
+            ApproovTokenFetchStatus.UnknownKey => ("key-h", "Bearer key-a", "key-q"),
+            _ => (name, "Bearer " + name, name)
+        };
+        Assert.Equal(plain, wire.Headers["X-Key"]);
+        Assert.Equal(prefixed, wire.Headers["Authorization"]);
+        Assert.Equal("?k=" + query, Uri.UnescapeDataString(wire.Uri.Query));
+        if (tokenStatus == ApproovTokenFetchStatus.Success)
+            Assert.Equal("tok", wire.Headers["Approov-Token"]);
+        else
+            Assert.False(wire.Headers.ContainsKey("Approov-Token"));
+    }
+
+    // ---------------- A4: signing and transport rows the tables do not cover ----------------
+
+    [Fact]
+    public async Task A4c_SPEC3_2_BothSignaturesOnTheWire()
+    {
+        Init();
+        ApproovService.SetServiceMutator(
+            ApproovDefaultMessageSigning.Combined(IApproovServiceMutator.CLOSE_FAILURE));
+        ApproovService.InstallSignatureResult = DerSignature();
+        ApproovService.AccountSignatureResult = Convert.ToBase64String(new byte[32]);
+
+        var (rec, _, err) = await Send(Get("https://api.listed.com/x"));
+
+        Assert.Null(err);
+        var wire = Assert.Single(rec.Requests);
+        Assert.Matches(new Regex("^install=:[A-Za-z0-9+/=]+:, account=:[A-Za-z0-9+/=]+:$"),
+            wire.Headers["Signature"]);
+        Assert.Matches(new Regex("^install=\\(.*\\);.*, account=\\(.*\\);.*$"),
+            wire.Headers["Signature-Input"]);
+    }
+
+    [Fact]
+    public async Task A4d_SPEC3_2_OneSignatureMissing_SignsWithTheOther()
+    {
+        Init();
+        ApproovService.SetServiceMutator(
+            ApproovDefaultMessageSigning.Combined(IApproovServiceMutator.CLOSE_FAILURE));
+        ApproovService.InstallSignatureResult = DerSignature();
+        ApproovService.AccountSignatureResult = null;
+
+        var (rec, _, err) = await Send(Get("https://api.listed.com/x"));
+
+        Assert.Null(err);
+        var wire = Assert.Single(rec.Requests);
+        Assert.Matches(new Regex("^install=:[A-Za-z0-9+/=]+:$"), wire.Headers["Signature"]);
+        Assert.StartsWith("install=", wire.Headers["Signature-Input"]);
+        Assert.DoesNotContain("account=", wire.Headers["Signature-Input"]);
+        Assert.Contains(ApproovService.LogLines,
+            l => l.StartsWith("[Warning]") && l.Contains("account signature"));
+    }
+
+    [Fact]
+    public async Task A4e_SPEC3_8_SignatureTimesFollowTheServerAdjustedClock()
+    {
+        Init();
+        InstallSigner();
+        ApproovService.InstallSignatureResult = DerSignature();
+        ApproovService.ServerAdjustedTimeMS = 1_900_000_000_123;
+
+        var (rec, _, err) = await Send(Get("https://api.listed.com/x"));
+
+        Assert.Null(err);
+        string input = Assert.Single(rec.Requests).Headers["Signature-Input"];
+        Assert.Contains("created=1900000000", input);
+        Assert.Contains("expires=1900000015", input);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A4f_SPEC1_5_HttpRequestToAListedHost_GetsNoSecretAndNoToken(bool alwaysProceed)
+    {
+        // the SDK answers a cleartext URL with BAD_URL; the stub answers SUCCESS here, so the
+        // layer's own https check is what keeps the secret off the wire
+        Init();
+        ApproovService.AddSubstitutionHeader("X-Key", null);
+        ApproovService.AddSubstitutionQueryParam("k");
+        ApproovService.SetServiceMutator(alwaysProceed
+            ? IApproovServiceMutator.ALWAYS_PROCEED : IApproovServiceMutator.CLOSE_FAILURE);
+
+        var (rec, _, err) = await Send(Get("http://api.listed.com/p?k=key-q", ("X-Key", "key-h")));
+
+        Assert.Null(err);
+        var wire = Assert.Single(rec.Requests);
+        Assert.False(wire.Headers.ContainsKey("Approov-Token"));
+        Assert.Equal("key-h", wire.Headers["X-Key"]);
+        Assert.Equal("?k=key-q", wire.Uri.Query);
+        Assert.Equal(0, ApproovService.SecureStringCallCount);
+        Assert.Contains(ApproovService.LogLines,
+            l => l.StartsWith("[Warning]") && l.Contains("not https"));
+    }
 }

@@ -9,7 +9,20 @@ public class ApproovMessageHandler : DelegatingHandler
 {
     private const int MaximumAutomaticRedirects = 50;
 
-    public ApproovMessageHandler() : base(CreatePlatformHandler()) { }
+    // True when this handler built its transport and can replace it when the pins change.
+    private readonly bool _ownsTransport;
+    // The pin generation of the last request through a caller-supplied transport, or -1.
+    private long _callerTransportPinGeneration = -1;
+
+    public ApproovMessageHandler() : this(CreatePlatformHandler) { }
+
+    // The transport is made by the factory, and made again when the Approov pins change.
+    internal ApproovMessageHandler(Func<HttpMessageHandler> transportFactory)
+        : base(new PinGenerationTransport(transportFactory))
+    {
+        _ownsTransport = true;
+    }
+
     public ApproovMessageHandler(HttpMessageHandler inner)
         : base(EnsurePinningOnTerminal(DisableInnerAutomaticRedirects(inner))) { }
 
@@ -43,6 +56,7 @@ public class ApproovMessageHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        if (!_ownsTransport) WarnIfCallerTransportHasOldPins();
         HttpRequestMessage currentRequest = request;
         HttpRequestMessage? ownedRedirectRequest = null;
         try
@@ -245,6 +259,83 @@ public class ApproovMessageHandler : DelegatingHandler
 
     private sealed record SentRequest(HttpResponseMessage Response,
         HttpRequestMessage Request);
+
+    // A caller-supplied transport cannot be made again, so its pooled connections stay in
+    // use after the pins change. The layer cannot see which connection a request uses, so it
+    // logs the condition once for each change.
+    private void WarnIfCallerTransportHasOldPins()
+    {
+        long generation = ApproovService.PinGeneration;
+        long previous = Interlocked.Exchange(ref _callerTransportPinGeneration, generation);
+        if (previous != -1 && previous != generation)
+            ApproovService.Log(ApproovLogLevel.Warning,
+                "Approov pins changed: a caller-supplied handler keeps the connections it "
+                + "has open, and they were checked against the old pins. Use the "
+                + "parameterless ApproovMessageHandler, or set a PooledConnectionLifetime "
+                + "on the handler.");
+    }
+
+    /// <summary>
+    /// The transport the layer builds for itself. When the pin generation changes, new
+    /// requests go to a new transport, so that a pooled connection checked against the old
+    /// pins is not used again. A replaced transport is kept until this handler is disposed:
+    /// a request on it can still be reading its response, and its idle connections close at
+    /// its idle timeout. Pin changes are rare, so few transports are kept.
+    /// </summary>
+    private sealed class PinGenerationTransport : HttpMessageHandler
+    {
+        private readonly Func<HttpMessageHandler> _factory;
+        private readonly object _lock = new();
+        private readonly List<HttpMessageInvoker> _replaced = new();
+        private HttpMessageInvoker? _current;
+        private long _generation;
+        private bool _disposed;
+
+        internal PinGenerationTransport(Func<HttpMessageHandler> factory) => _factory = factory;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+            => Current().SendAsync(request, cancellationToken);
+
+        private HttpMessageInvoker Current()
+        {
+            long generation = ApproovService.PinGeneration;
+            lock (_lock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_current == null || generation != _generation)
+                {
+                    if (_current != null)
+                    {
+                        _replaced.Add(_current);
+                        ApproovService.Log(ApproovLogLevel.Debug,
+                            "Approov pins changed: new transport for new connections");
+                    }
+                    _current = new HttpMessageInvoker(_factory(), disposeHandler: true);
+                    _generation = generation;
+                }
+                return _current;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_lock)
+                {
+                    if (!_disposed)
+                    {
+                        _disposed = true;
+                        _current?.Dispose();
+                        foreach (var invoker in _replaced) invoker.Dispose();
+                        _replaced.Clear();
+                    }
+                }
+            }
+            base.Dispose(disposing);
+        }
+    }
 
     private static HttpMessageHandler CreatePlatformHandler()
     {

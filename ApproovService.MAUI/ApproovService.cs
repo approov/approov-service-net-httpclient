@@ -44,6 +44,15 @@ public static partial class ApproovService
 
     // Audit / logging
     private static string _lastARC = "";
+
+    // The pin generation goes up when the pin set read from the SDK changes, and at each
+    // initialization that is not ignored. A transport the layer owns is replaced when the
+    // generation changes, so that no request uses a connection checked against old pins
+    // (spec 2.4, requirements section 4 "Dynamic Pinning Updates").
+    private static readonly object _pinGenerationLock = new();
+    private static string? _pinsDigest;
+    private static volatile bool _pinsHaveEntries;
+    private static long _pinGeneration;
     private static ApproovLogLevel _loggingLevel = ApproovLogLevel.Info;
     // hosts already warned about falling back to OS trust, so the warning is written once each
     private static HashSet<string> _osTrustWarnedHosts = new();
@@ -126,6 +135,7 @@ public static partial class ApproovService
                     return;
                 }
                 lock (_stateLock) { ResetRuntimeConfiguration(); }
+                NewPinGeneration();
                 _configUsed = config;
                 _isBypassMode = true;
                 _sdkInitialized = true;
@@ -139,12 +149,22 @@ public static partial class ApproovService
             if (!newlyInitialized)
                 Log(ApproovLogLevel.Info,
                     "Platform SDK reports already initialized: treated as success");
-            PlatformSetUserProperty("approov-service-maui/" + Version);
+            // The SDK accepted the configuration. The version telemetry is optional, so a
+            // failure here is logged and initialization goes on.
+            try
+            {
+                PlatformSetUserProperty("approov-service-maui/" + Version);
+            }
+            catch (Exception e)
+            {
+                Log(ApproovLogLevel.Warning, $"could not set the Approov user property: {e.Message}");
+            }
 
             // Same-config re-initialization is an initialization boundary too, so runtime
             // configuration and any custom mutator are reset here as well, and only after
             // native success.
             lock (_stateLock) { ResetRuntimeConfiguration(); }
+            NewPinGeneration();
             _configUsed = config;
             _isBypassMode = false;
             _sdkInitialized = true;
@@ -210,6 +230,62 @@ public static partial class ApproovService
         // which is [Conditional("DEBUG")] and so was erased from every release build.
         if (IsLogEnabled(level))
             PlatformLog(level, message);
+    }
+
+    // ---- pin generation (spec 2.4) ----
+
+    /// <summary>The current pin generation. See <see cref="NotePins"/>.</summary>
+    internal static long PinGeneration => Interlocked.Read(ref _pinGeneration);
+
+    private static void NewPinGeneration()
+    {
+        lock (_pinGenerationLock)
+        {
+            _pinsDigest = null;
+            _pinsHaveEntries = false;
+            Interlocked.Increment(ref _pinGeneration);
+        }
+    }
+
+    /// <summary>
+    /// Records the pin set read from the SDK. If it differs from the last one read, the pin
+    /// generation goes up. The first read after initialization sets the baseline only: no
+    /// connection was checked against any other pin set of this initialization.
+    /// </summary>
+    internal static void NotePins(string? pinsJson)
+    {
+        string digest = ApproovProtectionRecord.Digest(pinsJson ?? "");
+        lock (_pinGenerationLock)
+        {
+            if (_pinsDigest == digest) return;
+            if (_pinsDigest != null)
+            {
+                Interlocked.Increment(ref _pinGeneration);
+                Log(ApproovLogLevel.Debug,
+                    "Approov pins changed: new requests use new connections");
+            }
+            _pinsDigest = digest;
+            _pinsHaveEntries = HasPinEntries(pinsJson);
+        }
+    }
+
+    private static bool HasPinEntries(string? pinsJson)
+    {
+        if (string.IsNullOrEmpty(pinsJson)) return false;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(pinsJson);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+            foreach (var host in document.RootElement.EnumerateObject())
+                if (host.Value.ValueKind == System.Text.Json.JsonValueKind.Array
+                    && host.Value.GetArrayLength() > 0)
+                    return true;
+            return false;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
     }
 
     // ---- header configuration (spec 5.1) ----
@@ -355,6 +431,7 @@ public static partial class ApproovService
             _serviceMutator = IApproovServiceMutator.DEFAULT;
             _substitutionHeaders = new(); _substitutionQueryParams = new();
             _exclusionURLRegexs = new(); _lastARC = "";
+            _pinsDigest = null; _pinsHaveEntries = false;
             _loggingLevel = ApproovLogLevel.Info;
             _osTrustWarnedHosts = new();
             _precheckDeprecationLogged = 0;
@@ -721,12 +798,25 @@ public static partial class ApproovService
             RequestSdk("fetchConfig", PlatformFetchConfig);
             Log(ApproovLogLevel.Debug, "Dynamic Approov configuration update received");
         }
-        if (tokenResult.IsForceApplyPins)
+        if (tokenResult.IsConfigChanged || tokenResult.IsForceApplyPins)
         {
             // Pins are read from the SDK for every connection the layer checks, so the new
-            // pins apply to the next handshake. Reading them also clears the SDK force flag.
-            RequestSdk("getPinsJSON", () => PlatformGetPinsJSON("public-key-sha256"));
+            // pins apply to the next handshake. Reading them here also clears the SDK force
+            // flag, and a changed pin set retires the connections checked against the old
+            // one (okhttp rebuildPins).
+            NotePins(RequestSdk("getPinsJSON", () => PlatformGetPinsJSON("public-key-sha256")));
             Log(ApproovLogLevel.Debug, "Approov pins refresh requested");
+        }
+        else if (!_pinsHaveEntries)
+        {
+            // spec 2.4: the 3.7.0 SDK holds no pins until the first token fetch, and it does
+            // not always flag their arrival. Until pins are known, read them at each request,
+            // so that a connection made on OS trust alone is retired once pins arrive.
+            try { NotePins(PlatformGetPinsJSON("public-key-sha256")); }
+            catch (Exception e)
+            {
+                Log(ApproovLogLevel.Debug, $"Approov pins could not be read: {e.GetType().Name}");
+            }
         }
 
         var status = tokenResult.Status;
@@ -1245,7 +1335,7 @@ public static partial class ApproovService
         // Pins that cannot be read leave the connection on OS trust (spec 2.4): the chain
         // already passed the platform's certificate validation.
         string? pinsJson;
-        try { pinsJson = PlatformGetPinsJSON("public-key-sha256"); }
+        try { pinsJson = PlatformGetPinsJSON("public-key-sha256"); NotePins(pinsJson); }
         catch (Exception e)
         {
             Log(ApproovLogLevel.Error, $"Approov pins for {host} could not be read, "

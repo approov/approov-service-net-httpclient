@@ -74,6 +74,13 @@ This release follows the Approov 3.7 service-layer specification, the same as
   replaced by the app's placeholder, and the other fields are kept.
 
 ### Fixed
+- **A pin change reaches pooled connections.** The pins were read at each TLS handshake, but a
+  kept-alive connection that was checked against the old pins stayed in use. When the pin set
+  changes, the handler from the parameterless constructor now sends new requests through a new
+  transport. A caller-supplied handler keeps its connections, and the layer logs a warning.
+- **Initialization no longer fails if setting the version user property fails.** The SDK
+  accepted the configuration first, so the error left the layer uninitialized, and every retry
+  failed the same way. The error is now logged.
 - **A redirect to the same URL sends the secure string again.** After a redirect whose target
   is the URL the layer substituted, the next request sent the query placeholder (the key
   name) in place of the secret. The layer now restores the app's URL and substitutes again,
