@@ -467,6 +467,11 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
 
         private static bool HasHeader(HttpRequestMessage request, string name)
         {
+            // Content-Length is computed on first read of ContentLength and is not in the
+            // header collection before that. Reading it here stores it, so the signed value
+            // is the value the stack sends.
+            if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                return request.Content?.Headers.ContentLength != null;
             // Content-Length / Content-Type live on HttpContent; calling Contains for them
             // on the request-header collection throws "Misused header name", so guard both.
             if (TryContains(request.Headers, name)) return true;

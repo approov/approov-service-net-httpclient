@@ -19,7 +19,7 @@ public static partial class ApproovService
         catch (Java.Lang.Exception ex)
         {
             throw new InitializationFailureException(
-                $"Approov SDK initialization failed: {ex.Message}");
+                $"Approov SDK initialization failed: {ex.Message}", ex);
         }
     }
 

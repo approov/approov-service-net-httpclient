@@ -63,6 +63,7 @@ public static partial class ApproovService
 
     // 3.7: install attributes, server time and forced debug logging
     internal static string? LastInstallAttrs = null;
+    internal static Exception? InstallAttrsException = null;
     internal static long? ServerAdjustedTimeMS = null;
     internal static Exception? ServerAdjustedTimeException = null;
     internal static bool DebugLoggingForced = false;
@@ -99,6 +100,7 @@ public static partial class ApproovService
         LastUserProperty = null;
         UserPropertyShouldThrow = false;
         SecureStringResultFor = null;
+        InstallAttrsException = null;
         SetDataHashCallCount = 0;
         LastDataHashValue = null;
         BlockTokenFetch = false;
@@ -139,7 +141,11 @@ public static partial class ApproovService
     internal static void ListHosts(params string[] hosts)
         => PinsJson = "{" + string.Join(",", hosts.Select(h => $"\"{h}\":[]")) + "}";
 
-    private static partial void PlatformSetInstallAttrsInToken(string attrs) => LastInstallAttrs = attrs;
+    private static partial void PlatformSetInstallAttrsInToken(string attrs)
+    {
+        if (InstallAttrsException != null) throw InstallAttrsException;
+        LastInstallAttrs = attrs;
+    }
 
     private static partial long PlatformGetServerAdjustedCurrentTimeMS()
     {

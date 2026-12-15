@@ -14,7 +14,7 @@ public static partial class ApproovService
         bool ok = ApproovNative.Initialize(config, "auto", comment, out var err);
         if (err != null)
             throw new InitializationFailureException(
-                $"Approov SDK init error: {err.LocalizedDescription}");
+                $"Approov SDK init error: {err.LocalizedDescription}", new Foundation.NSErrorException(err));
         // ok == false with no error means the SDK is already initialized
         return ok;
     }

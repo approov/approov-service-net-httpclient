@@ -203,14 +203,14 @@ public class ApproovMessageHandler : DelegatingHandler
         }
         if (!sameOrigin)
         {
-            // the app's credentials are not sent to another origin, as with the framework's
-            // own redirect handling; the app's secure string placeholders stay, and are
-            // substituted only if the target is a protected channel
+            // The layer follows redirects in place of the framework, so it drops what the
+            // framework drops: .NET 9 SocketsHttpHandler drops Authorization on a cross-origin
+            // redirect and keeps Cookie and the app's other headers. Spec 7.3 leaves the app's
+            // headers to the network stack, so the binding header stays and binds the
+            // target's token. The app's secure string placeholders stay, and are substituted
+            // only if the target is a protected channel.
             strippedHeaders.Add("Authorization");
             strippedHeaders.Add("Proxy-Authorization");
-            strippedHeaders.Add("Cookie");
-            string? bindingHeader = ApproovService.GetBindingHeader();
-            if (bindingHeader != null) strippedHeaders.Add(bindingHeader);
         }
 
         foreach (var header in previous.Headers)

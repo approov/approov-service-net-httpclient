@@ -94,6 +94,7 @@ public class ApproovException : Exception
 public class InitializationFailureException : ApproovException
 {
     public InitializationFailureException(string message) : base(message) { }
+    public InitializationFailureException(string message, Exception inner) : base(message, inner) { }
 }
 
 public class ConfigurationFailureException : ApproovException

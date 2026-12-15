@@ -24,7 +24,6 @@ public static partial class ApproovService
     // those reads acquire semantics so they observe a completed Initialize. _isBypassMode is
     // written before _sdkInitialized, so a reader that sees _sdkInitialized also sees it.
     private static volatile bool _sdkInitialized = false;
-    private static string? _configUsed = null;
     private static volatile bool _isBypassMode = false;
 
     // Token configuration
@@ -128,24 +127,34 @@ public static partial class ApproovService
         {
             if (string.IsNullOrEmpty(config))
             {
-                if (_sdkInitialized)
+                // spec 5.7(b), (c): an empty account ID is ignored only after protection is
+                // enabled. In bypass mode it is a new initialization and resets configuration.
+                if (_sdkInitialized && !_isBypassMode)
                 {
                     Log(ApproovLogLevel.Info,
-                        "Initialize with empty configuration ignored: already initialized");
+                        "Initialize with empty configuration ignored: protection is enabled");
                     return;
                 }
                 lock (_stateLock) { ResetRuntimeConfiguration(); }
                 NewPinGeneration();
-                _configUsed = config;
                 _isBypassMode = true;
                 _sdkInitialized = true;
                 Log(ApproovLogLevel.Info, "ApproovService initialized in bypass mode");
                 return;
             }
 
-            // Non-empty configs are always forwarded to the platform SDK; a throw
-            // propagates before any service-layer state is modified
-            bool newlyInitialized = PlatformInitializeSdk(config, comment);
+            // Non-empty configs are always forwarded to the platform SDK. A throw propagates
+            // before any service-layer state is modified (spec 5.7(a), (b)).
+            bool newlyInitialized;
+            try
+            {
+                newlyInitialized = PlatformInitializeSdk(config, comment);
+            }
+            catch (Exception e)
+            {
+                Log(ApproovLogLevel.Error, $"ApproovService initialization failed: {e.Message}");
+                throw;
+            }
             if (!newlyInitialized)
                 Log(ApproovLogLevel.Info,
                     "Platform SDK reports already initialized: treated as success");
@@ -165,7 +174,6 @@ public static partial class ApproovService
             // native success.
             lock (_stateLock) { ResetRuntimeConfiguration(); }
             NewPinGeneration();
-            _configUsed = config;
             _isBypassMode = false;
             _sdkInitialized = true;
             Log(ApproovLogLevel.Info, "ApproovService initialized");
@@ -410,6 +418,7 @@ public static partial class ApproovService
 
     public static Dictionary<string, Regex> GetExclusionURLRegexs()
     {
+        EnsureInitialized(); // spec 5.7(b): the getters throw before any Initialize
         lock (_stateLock) { return new Dictionary<string, Regex>(_exclusionURLRegexs); }
     }
 
@@ -424,7 +433,7 @@ public static partial class ApproovService
     {
         lock (_initLock) lock (_stateLock) lock (_loggingLock)
         {
-            _sdkInitialized = false; _configUsed = null; _isBypassMode = false;
+            _sdkInitialized = false; _isBypassMode = false;
             _approovTokenHeader = "Approov-Token"; _approovTokenPrefix = "";
             _approovTraceIDHeader = "Approov-TraceID"; _bindingHeader = null;
             _useApproovStatusIfNoToken = false;
@@ -467,6 +476,7 @@ public static partial class ApproovService
 
     public static Dictionary<string, string> GetSubstitutionHeaders()
     {
+        EnsureInitialized(); // spec 5.7(b): the getters throw before any Initialize
         lock (_stateLock) { return new Dictionary<string, string>(_substitutionHeaders); }
     }
 
@@ -486,6 +496,7 @@ public static partial class ApproovService
 
     public static HashSet<string> GetSubstitutionQueryParams()
     {
+        EnsureInitialized(); // spec 5.7(b): the getters throw before any Initialize
         lock (_stateLock) { return new HashSet<string>(_substitutionQueryParams); }
     }
 
@@ -559,6 +570,23 @@ public static partial class ApproovService
         return result;
     }
 
+    // The decision of a direct method goes to the app as an ordinary Approov exception. If an
+    // app hook rethrows it, the request path reports it as that hook's failure (spec 1.6.1),
+    // and on a host that is not listed it aborts the request (spec 1.3), so the standard
+    // decision mark is removed here.
+    private static void DirectDecision(Action decide)
+    {
+        try
+        {
+            decide();
+        }
+        catch (Exception e) when (e.Data.Contains(StandardDecisionMarker))
+        {
+            e.Data.Remove(StandardDecisionMarker);
+            throw;
+        }
+    }
+
     public static IApproovTokenFetchResult FetchApproovToken(string url)
     {
         EnsureInitialized();
@@ -568,7 +596,7 @@ public static partial class ApproovService
         // observe or disturb the SDK data hash halfway through a bound request.
         lock (_bindingFetchLock)
             result = DirectFetch("fetchApproovTokenAndWait", () => PlatformFetchApproovTokenAndWait(url));
-        GetServiceMutator().HandleFetchTokenResult(result);
+        DirectDecision(() => GetServiceMutator().HandleFetchTokenResult(result));
         return result;
     }
 
@@ -577,7 +605,8 @@ public static partial class ApproovService
         EnsureInitialized();
         if (_isBypassMode) return new BypassFetchResult(ApproovTokenFetchStatus.UnknownKey);
         var result = DirectFetch("fetchSecureStringAndWait", () => PlatformFetchSecureStringAndWait(key, newDef));
-        GetServiceMutator().HandleFetchSecureStringResult(result, newDef == null ? "fetch" : "set", key);
+        DirectDecision(() => GetServiceMutator().HandleFetchSecureStringResult(
+            result, newDef == null ? "fetch" : "set", key));
         return result;
     }
 
@@ -586,7 +615,7 @@ public static partial class ApproovService
         EnsureInitialized();
         if (_isBypassMode) return new BypassFetchResult(ApproovTokenFetchStatus.Disabled);
         var result = DirectFetch("fetchCustomJWTAndWait", () => PlatformFetchCustomJWTAndWait(payload));
-        GetServiceMutator().HandleFetchCustomJWTResult(result);
+        DirectDecision(() => GetServiceMutator().HandleFetchCustomJWTResult(result));
         return result;
     }
 
@@ -677,7 +706,7 @@ public static partial class ApproovService
     public static void SetInstallAttributes(string attrs)
     {
         EnsureProtectionEnabled(nameof(SetInstallAttributes));
-        PlatformSetInstallAttrsInToken(attrs);
+        RequestSdk("setInstallAttrsInToken", () => { PlatformSetInstallAttrsInToken(attrs); return true; });
     }
 
     public static void SetDevKey(string devKey)
@@ -1312,8 +1341,9 @@ public static partial class ApproovService
 
         // The service mutator is deliberately NOT consulted here. This method's return value
         // is the TLS trust decision itself, so honouring a "skip pinning" answer would mean
-        // accepting the certificate outright. Spec 6.5 lists this layer among the stacks that
-        // do not consult the pinning hook; the hook can only remove pinning.
+        // accepting the certificate outright. This is a decision of this layer: spec 6.1 says
+        // iOS asks the hook, and spec 6.5 lists only gRPC, Cronet and approov-service-urlsession
+        // as stacks that do not. The hook can only remove pinning, so not asking it is stricter.
 
         // IdnHost, not Host: for an internationalized domain Host yields the Unicode form
         // while Approov pin sets, the token fetch URL and the same-origin check all use

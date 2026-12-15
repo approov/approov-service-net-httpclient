@@ -939,4 +939,186 @@ public class Requirements371Tests : IDisposable
         Assert.Contains(ApproovService.LogLines,
             l => l.StartsWith("[Warning]") && l.Contains("not https"));
     }
+
+    // ---------------- A7 to A13 and the untested items of the audit ----------------
+
+    private sealed class FetchSecretInHook : ApproovServiceMutatorDefault
+    {
+        public override bool HandleInterceptorFetchTokenResult(IApproovTokenFetchResult r, string url)
+        {
+            ApproovService.FetchSecureString("key");
+            return base.HandleInterceptorFetchTokenResult(r, url);
+        }
+    }
+
+    [Theory]
+    [InlineData("api.listed.com", ApproovTokenFetchStatus.Success)]
+    [InlineData("other.example", ApproovTokenFetchStatus.NoNetwork)]
+    public async Task A7_SPEC1_6_1_AppHookRethrowOfADirectMethodError_IsTheHooksFailure(
+        string host, ApproovTokenFetchStatus tokenStatus)
+    {
+        // SPEC 1.6.1: an Approov error that an app hook rethrows from a direct method is the
+        // hook's failure. SPEC 1.3: on a host that is not listed, the app's own throw aborts.
+        Init();
+        ApproovService.SetServiceMutator(new FetchSecretInHook());
+        ApproovService.FetchResults.Enqueue(Token(tokenStatus, "tok"));
+        ApproovService.NextSecureStringResult = Secret(ApproovTokenFetchStatus.Rejected);
+
+        var (rec, _, err) = await Send(Get($"https://{host}/p"));
+
+        var failure = Assert.IsType<HttpRequestException>(err);
+        Assert.IsType<RejectionException>(failure.InnerException);
+        Assert.Contains("HandleInterceptorFetchTokenResult", failure.Message);
+        Assert.Empty(rec.Requests);
+    }
+
+    [Fact]
+    public void A7_SPEC1_8_DirectMethodOutsideAHook_KeepsItsApproovType()
+    {
+        Init();
+        ApproovService.NextSecureStringResult = Secret(ApproovTokenFetchStatus.Rejected);
+        Assert.Throws<RejectionException>(() => ApproovService.FetchSecureString("key"));
+    }
+
+    [Fact]
+    public void A8_SPEC5_7b_SubstitutionAndExclusionGettersThrowBeforeInitialize()
+    {
+        Assert.Throws<InitializationFailureException>(() => ApproovService.GetSubstitutionHeaders());
+        Assert.Throws<InitializationFailureException>(() => ApproovService.GetSubstitutionQueryParams());
+        Assert.Throws<InitializationFailureException>(() => ApproovService.GetExclusionURLRegexs());
+    }
+
+    [Fact]
+    public void A9_SPEC5_7a_TheLayerDoesNotStoreTheAccountId()
+    {
+        ApproovService.Initialize("account-id-value");
+        foreach (var field in typeof(ApproovService).GetFields(
+            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public))
+        {
+            if (field.IsLiteral || field.FieldType != typeof(string)) continue;
+            Assert.NotEqual("account-id-value", field.GetValue(null) as string);
+        }
+    }
+
+    [Fact]
+    public void A10_FailedInitializeWritesAnErrorLine()
+    {
+        ApproovService.NextInitShouldThrow = true;
+        Assert.ThrowsAny<Exception>(() => ApproovService.Initialize("cfg"));
+        Assert.Contains(ApproovService.LogLines,
+            l => l.StartsWith("[Error]") && l.Contains("initialization failed"));
+        Assert.False(ApproovService.IsApproovServiceEnabled());
+    }
+
+    [Fact]
+    public void A10_SetInstallAttributes_SdkErrorIsAnApproovExceptionWithTheCause()
+    {
+        Init();
+        var sdkError = new InvalidOperationException("sdk");
+        ApproovService.InstallAttrsException = sdkError;
+        var e = Assert.Throws<ApproovException>(() => ApproovService.SetInstallAttributes("{}"));
+        Assert.Same(sdkError, e.InnerException);
+    }
+
+    [Fact]
+    public void A11_SPEC5_7b_EmptyInitializeInBypassModeResetsConfiguration()
+    {
+        ApproovService.Initialize("");
+        ApproovService.AddSubstitutionHeader("X-Key", null);
+        ApproovService.Initialize("");
+        Assert.Empty(ApproovService.GetSubstitutionHeaders());
+        Assert.False(ApproovService.IsApproovProtectionEnabled());
+
+        // after protection is enabled, an empty initialize is ignored and resets nothing
+        ApproovService.Initialize("cfg");
+        ApproovService.AddSubstitutionHeader("X-Key", null);
+        ApproovService.Initialize("");
+        Assert.True(ApproovService.GetSubstitutionHeaders().ContainsKey("X-Key"));
+        Assert.True(ApproovService.IsApproovProtectionEnabled());
+    }
+
+    [Fact]
+    public async Task A12_SPEC7_3_CrossOriginRedirect_KeepsTheAppsHeadersAsTheStackDoes()
+    {
+        // .NET 9 SocketsHttpHandler drops Authorization only on a cross-origin redirect, and
+        // keeps Cookie and custom headers. The binding header then binds the target's token.
+        Init();
+        ApproovService.SetBindingHeader("X-Bind");
+        ApproovService.FetchResults.Enqueue(Token(ApproovTokenFetchStatus.Success, "t1"));
+        ApproovService.FetchResults.Enqueue(Token(ApproovTokenFetchStatus.Success, "t2"));
+        var rec = new Recorder { Respond = (_, n) => n == 1
+            ? Redirect("https://api2.listed.com/final") : new HttpResponseMessage(HttpStatusCode.OK) };
+
+        var (_, _, err) = await Send(Get("https://api.listed.com/p",
+            ("Authorization", "Bearer s"), ("Cookie", "sid=1"), ("X-Bind", "bind-value")), rec);
+
+        Assert.Null(err);
+        var hop2 = rec.Requests[1].Headers;
+        Assert.False(hop2.ContainsKey("Authorization"));
+        Assert.Equal("sid=1", hop2["Cookie"]);
+        Assert.Equal("bind-value", hop2["X-Bind"]);
+        Assert.Equal("t2", hop2["Approov-Token"]);
+        Assert.Equal(2, ApproovService.SetDataHashCallCount);
+        Assert.Equal("bind-value", ApproovService.LastDataHashValue);
+    }
+
+    [Fact]
+    public async Task A13_ContentLengthIsSignedWheneverTheBodyHasAKnownLength()
+    {
+        Init();
+        InstallSigner();
+        ApproovService.InstallSignatureResult = DerSignature();
+        var request = new HttpRequestMessage(HttpMethod.Post, "https://api.listed.com/x")
+            { Content = new StringContent("body") };
+
+        var (rec, _, err) = await Send(request);
+
+        Assert.Null(err);
+        Assert.Contains("\"content-length\"", Assert.Single(rec.Requests).Headers["Signature-Input"]);
+    }
+
+    [Fact]
+    public async Task Tst_NullTokenPrefixIsNoPrefix()
+    {
+        Init();
+        ApproovService.SetTokenHeader("X-Token", null);
+        ApproovService.FetchResults.Enqueue(Token(ApproovTokenFetchStatus.Success, "tok"));
+        var (rec, _, _) = await Send(Get("https://api.listed.com/p"));
+        Assert.Equal("tok", Assert.Single(rec.Requests).Headers["X-Token"]);
+        Assert.Equal("", ApproovService.GetTokenPrefix());
+    }
+
+    [Fact]
+    public async Task Tst_NullTraceHeaderSendsNoTraceId()
+    {
+        Init();
+        ApproovService.SetTraceIDHeader(null);
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "tok", TraceID = "trace-1" });
+        var (rec, _, _) = await Send(Get("https://api.listed.com/p"));
+        var headers = Assert.Single(rec.Requests).Headers;
+        Assert.DoesNotContain(headers.Values, v => v.Contains("trace-1"));
+    }
+
+    [Fact]
+    public void Tst_GetMessageSignatureWarnsOnce()
+    {
+        Init();
+        ApproovService.AccountSignatureResult = "sig";
+#pragma warning disable CS0618
+        Assert.Equal("sig", ApproovService.GetMessageSignature("m"));
+        Assert.Equal("sig", ApproovService.GetMessageSignature("m"));
+#pragma warning restore CS0618
+        Assert.Single(ApproovService.LogLines,
+            l => l.StartsWith("[Warning]") && l.Contains("GetMessageSignature is deprecated"));
+    }
+
+    [Fact]
+    public void Tst_SPEC5_7b_LoggingLevelSurvivesInitialize()
+    {
+        ApproovService.SetLoggingLevel(ApproovLogLevel.Error);
+        ApproovService.Initialize("cfg");
+        ApproovService.Initialize("cfg");
+        Assert.DoesNotContain(ApproovService.LogLines, l => l.StartsWith("[Info]"));
+    }
 }
