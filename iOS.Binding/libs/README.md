@@ -3,7 +3,7 @@
 This repository does **not** ship the Approov SDK. The SDK is Approov's proprietary,
 closed-source product and is not covered by this repository's MIT `LICENSE`; you obtain it
 from your own Approov account. You must place it here yourself before building the iOS
-target — the Objective-C binding project links against it and **cannot compile without it**.
+target. The Objective-C binding project links against it and **cannot compile without it**.
 
 ## What is required
 
@@ -11,10 +11,10 @@ target — the Objective-C binding project links against it and **cannot compile
 |---|---|
 | Artifact | `Approov.xcframework` (a directory, not a file) |
 | Location | `iOS.Binding/libs/Approov.xcframework` (this directory) |
-| Referenced by | `iOS.Binding/iOS.Binding.csproj` — `<NativeReference Include="libs/Approov.xcframework">` |
+| Referenced by | `iOS.Binding/iOS.Binding.csproj`: `<NativeReference Include="libs/Approov.xcframework">` |
 | SDK version this service layer is built against | **3.7.0** |
 
-The name and location are what the build expects — do not rename it or move it. Keep the
+The name and location are what the build expects. Do not rename it or move it. Keep the
 xcframework intact, including its `PrivacyInfo.xcprivacy` files and code signature; both the
 device slice (`ios-arm64`) and the simulator slice (`ios-arm64_x86_64-simulator`) are needed
 to build for device and simulator.

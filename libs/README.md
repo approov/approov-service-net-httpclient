@@ -11,10 +11,10 @@ target.
 |---|---|
 | File | `approov.aar` |
 | Location | `libs/approov.aar` (this directory) |
-| Referenced by | `ApproovService.MAUI/ApproovService.MAUI.csproj` — `<AndroidLibrary Include="../libs/approov.aar" />` |
+| Referenced by | `ApproovService.MAUI/ApproovService.MAUI.csproj`: `<AndroidLibrary Include="../libs/approov.aar" />` |
 | SDK version this service layer is built against | **3.7.0** |
 
-The file name and location are what the build expects — do not rename it or move it.
+The file name and location are what the build expects. Do not rename it or move it.
 
 ## How to obtain it
 

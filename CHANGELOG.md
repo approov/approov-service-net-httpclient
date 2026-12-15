@@ -6,28 +6,40 @@ This release follows the Approov 3.7 service-layer specification, the same as
 `approov-service-okhttp` 3.7.1. It needs Approov SDK 3.7.0. See MIGRATION.md.
 
 ### Added
-- `IApproovServiceMutator.CLOSE_FAILURE`, `ALWAYS_PROCEED` and `DEFAULT`.
+- `IApproovServiceMutator.CLOSE_FAILURE`, `ALWAYS_PROCEED` and `DEFAULT`, and the class
+  `ApproovServiceMutatorAlwaysProceed`.
+- `ApproovServiceMutatorDefault.IsNetworkFailure(status)`.
 - `ApproovDefaultMessageSigning.Combined()` and `Combined(decisions)`. They sign with the install
   and the account signature, and `Combined(decisions)` makes the decisions of another mutator.
 - `SignatureParametersFactory.SetUseInstallAndAccountMessageSigning()`. The request gets one
   `Signature` and one `Signature-Input` dictionary with a member for each signature.
+- `SignatureParametersFactory.GetAlgorithms()`.
 - The common interface names: `SetTokenHeader`, `GetTokenHeader`, `GetTokenPrefix`,
   `SetTraceIDHeader`, `GetTraceIDHeader`, `GetUseApproovStatusIfNoToken`,
   `IsApproovServiceEnabled` and `IsApproovProtectionEnabled`.
+- `GetMessageSignature`, an obsolete alias of `GetAccountMessageSignature` from the common
+  interface. It logs one warning in each process.
 - `SetInstallAttributes` and `GetServerAdjustedCurrentTimeMS`.
+- The constructor `InitializationFailureException(string message, Exception inner)`.
 - `ApproovService.Version`.
-- The statuses `BadUrl`, `BadKey`, `NotInitialized`, `NoNetworkPermission`,
-  `MissingLibDependency` and `InternalError`.
+- The statuses `BadUrl`, `BadKey`, `NotInitialized`, `NoNetworkPermission` and
+  `MissingLibDependency`.
 - On Android, `adb shell setprop log.tag.ApproovService DEBUG` raises the log level to debug.
 
 ### Changed
 - **Message signing is off by default.** Install a signer after `Initialize`, for example
-  `SetServiceMutator(ApproovDefaultMessageSigning.Combined())`.
+  `SetServiceMutator(ApproovDefaultMessageSigning.Combined())`. `SetServiceMutator(null)` installs
+  `IApproovServiceMutator.DEFAULT`, which does not sign.
 - The token fetch status selects the channel. `UNPROTECTED_URL` is a secrets-only API: it gets
-  the secure strings and no token or trace header. `UNKNOWN_URL`, `BAD_URL` and a URL that is not
-  https go out untouched.
+  the secure strings and no token or trace header. `UNKNOWN_URL` goes out with no Approov change.
+- `BAD_URL` for a listed host fails with `PermanentException` under `CLOSE_FAILURE`, and goes out
+  with no Approov change under `ALWAYS_PROCEED`. A request that is not https never gets a token
+  header, a secure string or a signature.
+- `NO_APPROOV_SERVICE` proceeds with an empty token header, or the status name with
+  `SetUseApproovStatusIfNoToken(true)`.
 - A failure status on a host that is not a key of the pin set no longer aborts the request. The
-  request goes out untouched. Only an exception from the app's own mutator aborts it.
+  request goes out with no Approov change. Only an exception from the app's own mutator code
+  aborts it.
 - With `SetUseApproovStatusIfNoToken(true)`, `CLOSE_FAILURE` lets a network failure proceed with
   the status in the token header.
 - Secure strings are substituted only on a protected channel over https. A value is looked up
@@ -36,25 +48,37 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - Redirects and resends: the layer removes what it added and restores the placeholders, then
   protects the target as a new request. It never rewrites the `Location` URL and does not look
   up the values in the server's query. One request uses one mutator for all its hops.
-- An exception from an app mutator callback fails the request with `HttpRequestException`,
-  with the original exception as the `InnerException`.
-- A request before `Initialize` goes out untouched. A WebSocket upgrade request goes out
-  untouched.
-- `GetLastARC()` returns the ARC of the last fetch, on the request path or a direct method,
-  and makes no fetch. `Initialize` clears it.
+- A redirect to another origin removes `Authorization` and `Proxy-Authorization` only. `Cookie`
+  and the binding header are kept.
+- An exception from an app mutator hook fails the request with `HttpRequestException` that names
+  the hook, with the original exception as the `InnerException`. This includes an
+  `ApproovException` that the hook rethrows from a direct method. An `HttpRequestException` from
+  the app's hook passes unchanged.
+- A request before `Initialize` goes out with no Approov change. WebSockets are not supported: a
+  WebSocket upgrade request goes out with no Approov change.
+- `GetSubstitutionHeaders`, `GetSubstitutionQueryParams` and `GetExclusionURLRegexs` throw
+  `InitializationFailureException` before `Initialize`.
+- `Initialize("")` in bypass mode resets the configuration. It is ignored only after protection
+  is on.
+- A failed `Initialize` writes an error log line. `InitializationFailureException` from
+  `Initialize` has the SDK error as the `InnerException`.
+- An SDK exception from a direct method, `SetInstallAttributes` included, is thrown as
+  `ApproovException` with the original as the `InnerException`.
+- `GetLastARC()` returns `string`, not `string?`. It returns the ARC of the last fetch, on the
+  request path or a direct method, and makes no fetch. `Initialize` clears it.
 - Pinning: exact host lookup that ignores case and one trailing dot, with no wildcards. Pins
   that cannot be read use OS trust with an error log. A listed host with no pins uses OS trust
   with one warning.
-- Signatures use the server-adjusted time. `@target-uri` has no fragment. The first missing
-  signature and the first unsigned request are logged at a visible level, then at debug level.
+- Signatures use the server-adjusted time. `@target-uri` has no fragment. `Content-Length` is
+  covered whenever the content has a known length. The first missing signature and the first
+  unsigned request are logged at a visible level, then at debug level.
 - `AddExclusionURLRegex` with an invalid pattern logs an error and adds nothing.
-- `Precheck()` is deprecated and makes no fetch. `GetMessageSignature` is a deprecated alias of
-  `GetAccountMessageSignature`. Both log one warning per process.
+- `Precheck()` is obsolete and makes no fetch. It logs one warning in each process.
+- `SetBodyDigestEnabled` is obsolete. It changes only the default factory of an installed
+  `ApproovDefaultMessageSigning`. With no signer installed, it does nothing and logs a warning.
 - The Android log tag is `ApproovService`. iOS log lines start with `[ApproovService]`.
-- An SDK exception from a direct method is thrown as `ApproovException` with the original as the
-  `InnerException`.
-- The 3.5.x names `SetApproovTokenHeader`, `GetApproovTokenHeader`, `SetApproovTraceIDHeader`,
-  `GetApproovTraceIDHeader` and `SetBodyDigestEnabled` are obsolete.
+- The 3.5.x names `SetApproovTokenHeader`, `GetApproovTokenHeader`, `SetApproovTraceIDHeader`
+  and `GetApproovTraceIDHeader` are obsolete.
 
 ### Removed
 - The failure cache and `SetFailureCacheTTL`.
@@ -99,9 +123,9 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - Unified .NET MAUI Approov service layer with full feature parity with `approov-service-urlsession`.
 - HTTP message signing mirroring `approov-service-retrofit`: `ApproovDefaultMessageSigning` is registered as the service mutator (`SetServiceMutator`) and configured by a fluent `SignatureParametersFactory` with a ready-made default from `GenerateDefaultSignatureParametersFactory()`. Supports installation signing (`ecdsa-p256-sha256`, signature id `install`, the default) and account signing (`hmac-sha256`, signature id `account`); only requests carrying an Approov token are signed. Installation ES256 signatures are emitted as the raw R‖S (64-byte) form required by RFC 9421 §3.3.4 (the SDK's base64 ASN.1 DER is decoded).
 - `@target-uri` derived component (RFC 9421 §2.2.2) in the component provider.
-- `SetApproovTraceIDHeader` — attach the Approov trace ID to requests.
-- `GetInstallMessageSignature` / `GetAccountMessageSignature` — native message-signature access on Android and iOS.
-- `SetDevKey` — developer key injection.
+- `SetApproovTraceIDHeader`: attach the Approov trace ID to requests.
+- `GetInstallMessageSignature` / `GetAccountMessageSignature`: native message-signature access on Android and iOS.
+- `SetDevKey`: developer key injection.
 - Configurable failure cache TTL (`SetFailureCacheTTL`, default 5 s) with failure-cache concurrency coalescing.
 - RFC 8941 §4.1.8 / RFC 9421 §2.5 serialization compliance tests.
 
@@ -137,8 +161,8 @@ This release follows the Approov 3.7 service-layer specification, the same as
   "keep the caller's callback" behavior were replaced.
 - **The `automaticRedirectsAlreadyDisabled: true` constructor no longer skips pinning.** That flag
   acknowledges the redirect requirement only, but the constructor passed the handler straight
-  through, so a documented public path — including
-  `new ApproovMessageHandler(new HttpClientHandler { AllowAutoRedirect = false }, true)` — produced
+  through, so a documented public path, including
+  `new ApproovMessageHandler(new HttpClientHandler { AllowAutoRedirect = false }, true)`, produced
   tokenized, signed requests over an unpinned connection with no error and no log. Pinning
   installation is now a separate pass run by both constructors, applied to the terminal handler of
   a `DelegatingHandler` chain. A terminal type that exposes no certificate callback still cannot be
@@ -153,7 +177,7 @@ This release follows the Approov 3.7 service-layer specification, the same as
 - **Android: intermittent "Unknown approov token fetch result SUCCESS".** On .NET Android the SDK
   `TokenFetchStatus` binds as a `Java.Lang.Enum`, so its managed peer is marshalled across JNI on
   every access; reading the live fetch result repeatedly could observe the status inconsistently
-  (unmatched on one read, yet "SUCCESS" when stringified) — the failure reported from production.
+  (unmatched on one read, yet "SUCCESS" when stringified), the failure reported from production.
   The native fetch result is now snapshotted once at the fetch boundary (`SnapshotTokenFetchResult`),
   on the calling thread immediately after the synchronous fetch, so every consumer reads one stable
   value. This removes the repeated-read, reference-comparison and cross-thread-read paths behind the
@@ -227,6 +251,6 @@ This release follows the Approov 3.7 service-layer specification, the same as
   resolving a prior repository inconsistency. Behavior is already covered by
   `UpdateRequest_TraceIDNullOrEmpty_DoesNotAddTraceHeader`.
 - **Clarified `SetLoggingLevel` scope (no behavioral change).** Documented that it controls only
-  this service layer's own logging — emitted through a release-safe platform sink — and that the
+  this service layer's own logging, emitted through a release-safe platform sink, and that the
   native Approov SDK exposes no log-level control to the layer, matching the logging contract of
   the other Approov service layers (e.g. React Native).
