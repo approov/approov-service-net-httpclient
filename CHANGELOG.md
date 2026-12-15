@@ -1,5 +1,65 @@
 # Changelog
 
+## [3.7.1] - 2026-12-15
+
+This release follows the Approov 3.7 service-layer specification, the same as
+`approov-service-okhttp` 3.7.1. It needs Approov SDK 3.7.0. See MIGRATION.md.
+
+### Added
+- `IApproovServiceMutator.CLOSE_FAILURE`, `ALWAYS_PROCEED` and `DEFAULT`.
+- `ApproovDefaultMessageSigning.Combined()` and `Combined(decisions)`. They sign with the install
+  and the account signature, and `Combined(decisions)` makes the decisions of another mutator.
+- `SignatureParametersFactory.SetUseInstallAndAccountMessageSigning()`. The request gets one
+  `Signature` and one `Signature-Input` dictionary with a member for each signature.
+- The common interface names: `SetTokenHeader`, `GetTokenHeader`, `GetTokenPrefix`,
+  `SetTraceIDHeader`, `GetTraceIDHeader`, `GetUseApproovStatusIfNoToken`,
+  `IsApproovServiceEnabled` and `IsApproovProtectionEnabled`.
+- `SetInstallAttributes` and `GetServerAdjustedCurrentTimeMS`.
+- `ApproovService.Version`.
+- The statuses `BadUrl`, `BadKey`, `NotInitialized`, `NoNetworkPermission`,
+  `MissingLibDependency` and `InternalError`.
+- On Android, `adb shell setprop log.tag.ApproovService DEBUG` raises the log level to debug.
+
+### Changed
+- **Message signing is off by default.** Install a signer after `Initialize`, for example
+  `SetServiceMutator(ApproovDefaultMessageSigning.Combined())`.
+- The token fetch status selects the channel. `UNPROTECTED_URL` is a secrets-only API: it gets
+  the secure strings and no token or trace header. `UNKNOWN_URL`, `BAD_URL` and a URL that is not
+  https go out untouched.
+- A failure status on a host that is not a key of the pin set no longer aborts the request. The
+  request goes out untouched. Only an exception from the app's own mutator aborts it.
+- With `SetUseApproovStatusIfNoToken(true)`, `CLOSE_FAILURE` lets a network failure proceed with
+  the status in the token header.
+- Secure strings are substituted only on a protected channel over https. A value is looked up
+  only if it is a possible key. A failed fetch writes the status name in place of the value.
+  A secret that the header or the URL cannot carry is not substituted.
+- Redirects and resends: the layer removes what it added and restores the placeholders, then
+  protects the target as a new request. It never rewrites the `Location` URL and does not look
+  up the values in the server's query. One request uses one mutator for all its hops.
+- An exception from an app mutator callback fails the request with `HttpRequestException`,
+  with the original exception as the `InnerException`.
+- A request before `Initialize` goes out untouched. A WebSocket upgrade request goes out
+  untouched.
+- `GetLastARC()` returns the ARC of the last fetch, on the request path or a direct method,
+  and makes no fetch. `Initialize` clears it.
+- Pinning: exact host lookup that ignores case and one trailing dot, with no wildcards. Pins
+  that cannot be read use OS trust with an error log. A listed host with no pins uses OS trust
+  with one warning.
+- Signatures use the server-adjusted time. `@target-uri` has no fragment. The first missing
+  signature and the first unsigned request are logged at a visible level, then at debug level.
+- `AddExclusionURLRegex` with an invalid pattern logs an error and adds nothing.
+- `Precheck()` is deprecated and makes no fetch. `GetMessageSignature` is a deprecated alias of
+  `GetAccountMessageSignature`. Both log one warning per process.
+- The Android log tag is `ApproovService`. iOS log lines start with `[ApproovService]`.
+- An SDK exception from a direct method is thrown as `ApproovException` with the original as the
+  `InnerException`.
+- The 3.5.x names `SetApproovTokenHeader`, `GetApproovTokenHeader`, `SetApproovTraceIDHeader`,
+  `GetApproovTraceIDHeader` and `SetBodyDigestEnabled` are obsolete.
+
+### Removed
+- The failure cache and `SetFailureCacheTTL`.
+- Pin wildcard matching. Approov API domains never contain wildcards.
+
 ## [3.5.5] - 2026-08-14
 
 ### Added

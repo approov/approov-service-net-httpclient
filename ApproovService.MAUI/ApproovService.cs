@@ -954,7 +954,7 @@ public static partial class ApproovService
                 continue;
             }
             SetRequestHeader(request, header, installed);
-            record.Headers.Add((header, originalValues, installed));
+            record.Headers.Add((header, originalValues, ApproovProtectionRecord.Digest(installed)));
         }
     }
 
@@ -1017,7 +1017,7 @@ public static partial class ApproovService
         if (!Uri.TryCreate(url, UriKind.Absolute, out var applied))
             throw new ApproovException("Query parameter substitution: invalid URL");
         record.OriginalUri = request.RequestUri;
-        record.AppliedUri = applied;
+        record.AppliedUriDigest = ApproovProtectionRecord.Digest(applied.AbsoluteUri);
         request.RequestUri = applied;
     }
 

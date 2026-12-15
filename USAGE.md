@@ -27,7 +27,7 @@ public static class ApproovStartup
             ApproovService.Initialize("<your-config-string>");
 
             // Confirm protection is genuinely active before relying on it.
-            if (ApproovService.IsApproovEnabled())
+            if (ApproovService.IsApproovProtectionEnabled())
             {
                 // The Approov device ID is stable per install and useful in support tickets.
                 Debug.WriteLine($"Approov enabled. deviceID={ApproovService.GetDeviceID()} session={SessionId}");
@@ -60,12 +60,12 @@ You can initialize `ApproovService` with an empty configuration string to use th
 ApproovService.Initialize("");
 ```
 
-When initialized this way, `ApproovHttpClient` behaves like a standard `HttpClient`. It does not perform token injection, message signing, secure string substitution, or TLS pinning. You can upgrade to full Approov protection later by calling `Initialize` again with a valid configuration string. **Every** successful initialization is a boundary: it resets runtime configuration (token/trace headers, binding, substitutions, exclusions, status-if-no-token) to their defaults and discards any custom service mutator, restoring the default signing mutator. This applies to **every** successful initialization — including a re-initialization with the **same** configuration — matching the reference React Native layer. Re-apply `SetServiceMutator` and any runtime configuration after each initialization.
+When initialized this way, `ApproovHttpClient` behaves like a standard `HttpClient`. It does not perform token injection, message signing, secure string substitution, or TLS pinning. You can upgrade to full Approov protection later by calling `Initialize` again with a valid configuration string. **Every** successful initialization is a boundary: it resets runtime configuration (token/trace headers, binding, substitutions, exclusions, status-if-no-token) to their defaults and installs `IApproovServiceMutator.DEFAULT` in place of any custom service mutator. Message signing is then off until you install a signer again. This applies to **every** successful initialization — including a re-initialization with the **same** configuration — matching the reference React Native layer. Re-apply `SetServiceMutator` and any runtime configuration after each initialization.
 
-Use `ApproovService.IsApproovEnabled()` to check at runtime whether Approov is actively protecting requests:
+Use `ApproovService.IsApproovProtectionEnabled()` to check at runtime whether Approov is actively protecting requests:
 
 ```csharp
-if (ApproovService.IsApproovEnabled())
+if (ApproovService.IsApproovProtectionEnabled())
 {
     // Full Approov protection active
 }
@@ -94,14 +94,24 @@ layers, which do skip pinning for a request when that hook returns `false`.
 
 ### Default Behavior
 
-By default, `ApproovService` obtains a signed JWT attestation token and then attempts RFC 9421 installation message signing. The token is typically returned immediately; a network connection to Approov is required on first launch or when the token nears expiry. The default action for each fetch status is:
+After `Initialize`, the mutator is `IApproovServiceMutator.DEFAULT`, which is the same object as
+`IApproovServiceMutator.CLOSE_FAILURE`. Message signing is off until you install a signer. The
+token fetch status selects what happens to each request:
 
 | Approov Fetch Status | Action | Result |
 | :--- | :--- | :--- |
-| **Success** | Proceed | Request sent with `Approov-Token`; installation signing is attempted. |
-| **No Network / Poor Network / MITM Detected** | Throw `NetworkingErrorException` | Request should be retried. |
-| **Rejection** | Throw `RejectionException` | Request rejected; check ARC and reasons. |
-| **No Approov Service / Unknown URL / Unprotected URL** | Proceed | Request sent without `Approov-Token`. |
+| **Success** | Proceed | The request gets the token header, the trace header and the secure strings. |
+| **Unprotected URL** | Proceed | A secrets-only API. The request gets the secure strings, and no token or trace header. |
+| **Unknown URL** | Proceed | Not an Approov API. The request goes out untouched. |
+| **No Network / Poor Network / MITM Detected** | Throw `NetworkingErrorException` | Retry the request. With `SetUseApproovStatusIfNoToken(true)`, the request proceeds with the status in the token header. |
+| **Rejected** | Throw `RejectionException` | The request is rejected. Check the ARC and the reasons. |
+| **Other failures** | Throw `PermanentException` | The request is aborted. |
+
+A failure status on a host that is not a key of the Approov pin set does not abort the request. The
+request goes out untouched, because a failure status gives no information about that host.
+
+`IApproovServiceMutator.ALWAYS_PROCEED` lets every failure status proceed with the token and trace
+headers. The token header then holds an empty token, or the status name.
 
 ### Customizing Request Handling
 
@@ -113,9 +123,9 @@ public class MyMutator : ApproovServiceMutatorDefault
     public override bool HandleInterceptorFetchTokenResult(
         IApproovTokenFetchResult result, string url)
     {
-        // Allow MITM_DETECTED to pass through instead of throwing
+        // Let MITM_DETECTED proceed instead of throwing
         if (result.Status == ApproovTokenFetchStatus.MitmDetected)
-            return false; // proceed without token
+            return false; // proceed with no Approov header
 
         return base.HandleInterceptorFetchTokenResult(result, url);
     }
@@ -129,19 +139,31 @@ ApproovService.Initialize("<your-config-string>");
 ApproovService.SetServiceMutator(new MyMutator());
 ```
 
-Installing a custom mutator replaces the automatic message-signing mutator. If custom policy must retain signing, subclass `ApproovDefaultMessageSigning`, configure its default factory in the constructor, and override the required virtual callbacks.
+To sign the requests that your mutator lets through, wrap it in a signer. The `HandleInterceptorProcessedRequest`
+callback of your mutator runs before signing, so the signature covers its changes:
+
+```csharp
+ApproovService.SetServiceMutator(ApproovDefaultMessageSigning.Combined(new MyMutator()));
+```
+
+An exception from your own callback fails the request with `HttpRequestException`. The message
+names the callback, and your exception is the `InnerException`.
 
 ## Sending the Fetch Status as a Token
 
-When Approov cannot obtain a token because of a network condition, the default behavior throws a retryable `NetworkingErrorException`; no synthetic HTTP response is created. To let a custom mutator continue and carry the failure status in the token header, enable `SetUseApproovStatusIfNoToken`:
+By default, a network failure on an Approov API throws a retryable `NetworkingErrorException`. To
+let the request proceed and tell the backend why it has no token, enable
+`SetUseApproovStatusIfNoToken`:
 
 ```csharp
 ApproovService.SetUseApproovStatusIfNoToken(true);
 ```
 
-This setting does not override a mutator failure. If the mutator permits processing to continue, the header contains the SDK-style status, such as `NO_NETWORK` or `NO_APPROOV_SERVICE`, and participates in message signing. If the mutator throws or returns `false`, the status is not injected.
-
-The token and trace headers are **omitted** when their values are empty — the layer never sends an empty-valued or prefix-only header. `SetUseApproovStatusIfNoToken` is therefore the intended way to make Approov's outcome visible to the backend when no token is available; without it, a request that proceeds without a usable token simply carries no `Approov-Token` header. This matches the reference React Native layer.
+With this flag, `CLOSE_FAILURE` lets a network failure proceed. A request that proceeds with no
+token carries the status name, for example `NO_NETWORK` or `NO_APPROOV_SERVICE`, in the token
+header after the prefix. Without the flag, a request that proceeds on a failure status carries the
+token header with an empty token. A request that proceeds on a failure status keeps its secure
+string placeholders: the layer substitutes secure strings only on a protected channel.
 
 ## Token Binding Header
 
@@ -178,28 +200,42 @@ await client.SendAsync(req); // X-Api-Key is replaced with the live secret
 
 Register query parameters for substitution with `AddSubstitutionQueryParam`. Remove registrations with `RemoveSubstitutionHeader` / `RemoveSubstitutionQueryParam`.
 
-Use `AddExclusionURLRegex(pattern)` to exclude URLs from substitution (e.g. health check endpoints). The named `AddExclusionURLRegex(name, pattern)` compatibility overload is also available.
+The layer substitutes a secure string only in a request to a token-protected API (`SUCCESS`) or a
+secrets-only API (`UNPROTECTED_URL`) over `https`. The other rules:
+
+- A value is looked up only if it has 1 to 64 characters from `A-Z a-z 0-9 . _ ~ -`.
+- A failed fetch writes the status name, for example `NO_NETWORK`, in place of the value.
+  `UNKNOWN_KEY` leaves the value as you wrote it.
+- A secret that a header cannot carry is not substituted. A warning names the header.
+- A query parameter name is matched literally, and every occurrence is substituted.
+
+Use `AddExclusionURLRegex(pattern)` to exclude URLs from Approov processing, for example health check
+endpoints. The named `AddExclusionURLRegex(name, pattern)` overload is also available. A pattern
+that does not compile logs an error and adds nothing.
 
 ## HTTP Message Signing
 
-HTTP message signing is provided by `ApproovDefaultMessageSigning`, which is installed automatically
-as the initial service mutator. It adds RFC 9421 `Signature` / `Signature-Input` headers to requests that already
-carry an Approov token (requests without a token are never signed). Two modes are supported:
+HTTP message signing is **off** until you install a signer. `ApproovDefaultMessageSigning` adds
+RFC 9421 `Signature` / `Signature-Input` headers to a request that carries the Approov token header.
+The signatures:
 
-- **Install signing** — `alg="ecdsa-p256-sha256"`, signature id `install` (the default). Signed
-  with the per-install device key. The SDK returns an ASN.1 DER signature, which is emitted as the
-  raw R‖S (64 byte) form required by RFC 9421 §3.3.4.
-- **Account signing** — `alg="hmac-sha256"`, signature id `account`. Signed with the account key.
+- **Install signing**: `alg="ecdsa-p256-sha256"`, signature id `install`. Signed with the
+  per-install device key. The SDK returns an ASN.1 DER signature, which is sent as the raw R‖S
+  (64 byte) form that RFC 9421 section 3.3.4 requires.
+- **Account signing**: `alg="hmac-sha256"`, signature id `account`. Signed with the account key.
 
-The default configuration requires no additional registration. It uses install signing over
-`@method`, `@target-uri`, the Approov token header and trace-ID header, optional
-`Authorization`/`Content-Length`/`Content-Type` when present, plus `created` and a 15-second
-`expires`:
+To sign with both, as one `Signature` dictionary with two members:
 
 ```csharp
 ApproovService.Initialize("<your-config-string>");
+ApproovService.SetServiceMutator(ApproovDefaultMessageSigning.Combined());
 var client = new ApproovHttpClient();
 ```
+
+The default factory signs `@method`, `@target-uri`, the Approov token header and the trace-ID
+header, the optional `Authorization`, `Content-Length` and `Content-Type` when present, plus
+`created` and a 15-second `expires`. The `created` and `expires` times use the Approov server
+time. `@target-uri` never includes a fragment.
 
 Customize what is covered with a `SignatureParametersFactory`, and vary it per host:
 
@@ -210,7 +246,7 @@ baseParams.AddComponentIdentifier(new StringItem("@target-uri"));
 
 var factory = new ApproovDefaultMessageSigning.SignatureParametersFactory()
     .SetBaseParameters(baseParams)
-    .SetUseInstallMessageSigning()             // or .SetUseAccountMessageSigning()
+    .SetUseInstallAndAccountMessageSigning()   // or SetUseInstallMessageSigning() / SetUseAccountMessageSigning()
     .SetAddCreated(true)
     .SetExpiresLifetime(15)
     .SetAddApproovTokenHeader(true)
@@ -224,35 +260,53 @@ ApproovService.SetServiceMutator(
         .PutHostFactory("api.example.com", otherFactory));
 ```
 
-Signing is **fail-open** for operational failures: if the SDK cannot provide a signature or throws, or Base64/DER conversion or signature serialization fails, the error is logged and the request proceeds without signature headers. Unsupported algorithms and failure to create an explicitly required body digest remain fail-closed.
+Signing is **fail-open** for operational failures. If one signature is not available, the request
+is signed with the other. If no signature is available, the request proceeds unsigned. The first
+missing signature is logged at warning level and the first unsigned request at error level. After
+that, the layer logs these at debug level. Unsupported algorithms and a required body digest that
+cannot be made are fail-closed.
 
 > **Initialization resets the mutator.** Every successful `ApproovService.Initialize` call,
-> including one made with the same configuration, discards a custom mutator and restores the
-> default, along with the token header, trace header, binding header, substitutions and
-> exclusion regexes. Apply your configuration *after* initializing, and reapply it if you
-> initialize again. A discarded custom mutator or binding header is logged at warning level.
-> This matches the React Native service layer, where a custom mutator participates in
-> rejection and substitution decisions and so must not outlive the initialization it was
-> scoped to.
+> also one with the same configuration, installs `IApproovServiceMutator.DEFAULT` and resets the
+> token header, trace header, binding header, substitutions and exclusion regexes. Install your
+> signer and apply your configuration *after* you initialize, and again if you initialize again.
+> A discarded custom mutator or binding header is logged at warning level.
 
-Calling `SetServiceMutator(null)` restores a newly configured default signing mutator. To disable automatic signing explicitly, install the base mutator:
+`SetServiceMutator(null)` installs `IApproovServiceMutator.DEFAULT`, which does not sign.
 
-```csharp
-ApproovService.SetServiceMutator(ApproovServiceMutatorDefault.Shared);
-```
+### Redirects
 
-Redirects re-enter token and signing processing for the target URI. Secure-string substitution is performed only on the initial request so an already-resolved secret is not used as a second lookup key. On a cross-origin redirect, authorization, binding, cookie, substitution headers, and configured substitution query parameters are removed conservatively—even when the target `Location` explicitly contains one of those query-parameter names.
+`ApproovMessageHandler` follows redirects itself. For each redirect:
+
+- The layer never rewrites the `Location` URL. The server's query is not processed.
+- The layer removes what it added to the previous hop: the token, trace and signature headers, and
+  any header that the mutator added. Each substituted secret goes back to your placeholder.
+- The target is protected as a new request, with the mutator of the original request.
+- On a cross-origin redirect, `Authorization`, `Proxy-Authorization`, `Cookie` and the binding
+  header are removed. Your placeholders stay, and are substituted only if the target is an Approov
+  API.
+
+The same rules apply when your code or a retry handler sends the same `HttpRequestMessage` again.
 
 ## Body Digest
 
-The automatically installed signer computes a SHA-256 `Content-Digest` for a protected request with a non-empty, replayable body and covers it in the signature:
+A signer can compute a SHA-256 `Content-Digest` for a protected request with a non-empty,
+replayable body, and sign it. The default factory makes an optional digest. Configure it on the
+factory:
 
 ```csharp
-// Enabled by default — disable if not needed
-ApproovService.SetBodyDigestEnabled(false);
+var factory = ApproovDefaultMessageSigning.GenerateDefaultSignatureParametersFactory()
+    .SetBodyDigestConfig(ApproovDefaultMessageSigning.DIGEST_SHA256, required: true);
+ApproovService.SetServiceMutator(new ApproovDefaultMessageSigning().SetDefaultFactory(factory));
 ```
 
-Digest generation occurs inside the signer, so bypassed and unprotected requests are not modified. Required mode can be selected with `SetBodyDigestEnabled(true, required: true)`; a missing, unknown-length (no `Content-Length`, e.g. a streamed or chunked body), or otherwise non-replayable body then fails the request. A **zero-length** body is not a failure: it has a known length and produces the valid digest of an empty payload, per RFC 9421. When using a custom signing factory, configure its digest directly with `SetBodyDigestConfig`.
+The digest is made inside the signer, so bypassed and unprotected requests are not modified. In
+required mode, a missing, unknown-length (no `Content-Length`, for example a streamed or chunked
+body) or non-replayable body fails the request. A **zero-length** body is not a failure. It has a
+known length and gives the valid digest of an empty payload, as RFC 9421 specifies.
+
+`SetBodyDigestEnabled` is obsolete. It configures the default factory of an installed
+`ApproovDefaultMessageSigning`, and only logs a warning if no signer is installed.
 
 ## TLS Certificate Pinning
 
@@ -281,15 +335,11 @@ The default constructor is recommended on iOS because it has access to the origi
 
 That flag acknowledges **redirects only, not pinning**. Pinning is installed by both constructors, and on the terminal handler of a `DelegatingHandler` chain, whenever the terminal type exposes a certificate callback. If it does not — a hand-written `HttpMessageHandler`, a test double, a transport of your own — the layer cannot pin it and says so at **error** level: requests through that handler are tokenized and signed but *not* pin-checked by the service layer, and you must enforce the Approov pins inside the handler yourself (`ApproovService.VerifyServerTrust` is public for exactly this).
 
-## Failure Cache
+## Token Fetches
 
-To avoid blocking requests during brief outages, `ApproovService` caches recent network-failure results. The default TTL is 5 seconds:
-
-```csharp
-ApproovService.SetFailureCacheTTL(10.0); // seconds
-```
-
-Set to 0 to disable caching.
+Each protected request fetches a token from the SDK. The SDK caches tokens itself. The 3.5.x
+failure cache and `SetFailureCacheTTL` are removed, so a network failure is reported for the request
+that had it, and the next request tries again.
 
 ## Logging
 
@@ -299,6 +349,13 @@ ApproovService.SetLoggingLevel(ApproovLogLevel.Debug);
 
 Levels: `Off`, `Error`, `Warning`, `Info` (default), `Debug`. A message is emitted only when its
 level is at or above the configured level; `Off` suppresses all output.
+
+On Android, the log tag is `ApproovService`. To raise any level except `Off` to `Debug` without a
+rebuild, run:
+
+```bash
+adb shell setprop log.tag.ApproovService DEBUG
+```
 
 `SetLoggingLevel` governs **this service layer's own logging** (initialization, request mutation,
 and every fail-open path), which is emitted through a platform sink (`android.util.Log` on Android,
@@ -332,7 +389,7 @@ proceed when the device is genuinely offline rather than failing the user's acti
 using Approov;              // ApproovService, IApproovTokenFetchResult, ApproovTokenFetchStatus
 using Approov.Util.Sig;     // ApproovDefaultMessageSigning
 
-public sealed class AppPolicyMutator : ApproovDefaultMessageSigning
+public sealed class AppPolicyMutator : ApproovServiceMutatorDefault
 {
     private static readonly HashSet<string> UnprotectedHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -353,12 +410,14 @@ public sealed class AppPolicyMutator : ApproovDefaultMessageSigning
         };
 }
 
-// After every successful Initialize, because initialization discards custom mutators:
-ApproovService.SetServiceMutator(new AppPolicyMutator());
+// After every successful Initialize, because initialization discards custom mutators.
+// Combined signs the requests that the policy lets through.
+ApproovService.SetServiceMutator(ApproovDefaultMessageSigning.Combined(new AppPolicyMutator()));
 ```
 
 Returning `false` from `HandleInterceptorFetchTokenResult` sends the request unprocessed. Throwing
-(the default for most failure statuses) aborts the request.
+(the default for most failure statuses) aborts the request. A failure on a host that is not an
+Approov API domain goes out untouched before this decision.
 
 `false` does more than omit the Approov token. The layer stops at that point, so the request also
 goes out without the trace ID header, without header or query parameter secret substitution, and
@@ -379,9 +438,9 @@ and you log those.
 
 **Why server-side values are preferred:**
 
-1. **Avoid misleading network events.** A call to `GetLastARC()` can trigger a background network
-   event that completes a delayed attestation, returning an ARC from a *successful* attestation that
-   happened *after* your request failed.
+1. **Avoid a mismatch.** `GetLastARC()` makes no fetch. It returns the ARC of the last fetch that
+   the layer made, on any thread. With concurrent requests, that fetch is not always the fetch of
+   the request that failed.
 2. **Corporate firewall and MITM cases.** If your mutator lets a request proceed on `MitmDetected`,
    the request goes out without a token and no rejection code exists yet for that attempt.
 3. **Accuracy and correlation.** Logging the ARC the server actually rejected on gives perfect
@@ -396,7 +455,7 @@ if (!response.IsSuccessStatusCode)
         ? values.FirstOrDefault()
         : null;
 
-    // Fallback only if the server cannot supply it; may trigger background network events.
+    // Fallback only if the server cannot supply it: the ARC of the last fetch the layer made.
     string? arc = serverArc ?? ApproovService.GetLastARC();
     string? deviceId = ApproovService.GetDeviceID();
     Console.WriteLine($"Request rejected. ARC={arc} deviceID={deviceId}");
@@ -409,9 +468,8 @@ layer aborts the request rather than letting it reach your backend.
 ## Tips
 
 - Keep mutator logic fast and side-effect safe. These hooks run on the request path.
-- Subclass `ApproovDefaultMessageSigning` to keep message signing and layer your changes on top;
-  subclass `ApproovServiceMutatorDefault` (or install `ApproovServiceMutatorDefault.Shared`) when you
-  want no signing.
+- Subclass `ApproovServiceMutatorDefault` for your policy. To sign as well, install
+  `ApproovDefaultMessageSigning.Combined(new YourMutator())`.
 - If you override multiple hooks, keep them focused — one concern per hook — for easier testing.
 - Re-apply `SetServiceMutator` and any runtime configuration after **every** successful
   `Initialize`, including a re-initialization with the same config.

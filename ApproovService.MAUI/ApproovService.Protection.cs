@@ -17,11 +17,17 @@ internal sealed class ApproovProtectionRecord
     public string? TraceHeader;
     // header names added by the processed request hook, message signing included
     public readonly List<string> AddedHeaders = new();
-    // substituted headers: the values the app wrote and the value the layer installed
-    public readonly List<(string Name, string[] Original, string Installed)> Headers = new();
-    // the app's URL and the URL after query substitution, or null if the query is unchanged
+    // substituted headers: the values the app wrote and a digest of the value the layer
+    // installed. The layer keeps no copy of a secret (spec 7.3).
+    public readonly List<(string Name, string[] Original, string InstalledDigest)> Headers = new();
+    // the app's URL, and a digest of the URL after query substitution, or null if the query
+    // is unchanged
     public Uri? OriginalUri;
-    public Uri? AppliedUri;
+    public string? AppliedUriDigest;
+
+    internal static string Digest(string value)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(value)));
 }
 
 public static partial class ApproovService
@@ -225,17 +231,18 @@ public static partial class ApproovService
         if (record.TokenHeader != null) RemoveRequestHeader(request, record.TokenHeader);
         if (record.TraceHeader != null) RemoveRequestHeader(request, record.TraceHeader);
         foreach (string name in record.AddedHeaders) RemoveRequestHeader(request, name);
-        foreach (var (name, original, installed) in record.Headers)
+        foreach (var (name, original, installedDigest) in record.Headers)
         {
+            // a value the app changed between attempts is kept and substituted afresh
             if (!TryGetRequestHeader(request, name, out var current)
-                || string.Join(",", current) != installed)
+                || ApproovProtectionRecord.Digest(string.Join(",", current)) != installedDigest)
                 continue;
             RemoveRequestHeader(request, name);
             foreach (string value in original)
                 request.Headers.TryAddWithoutValidation(name, value);
         }
-        if (record.AppliedUri != null && record.OriginalUri != null
-            && request.RequestUri == record.AppliedUri)
+        if (record.AppliedUriDigest != null && record.OriginalUri != null && request.RequestUri != null
+            && ApproovProtectionRecord.Digest(request.RequestUri.AbsoluteUri) == record.AppliedUriDigest)
             request.RequestUri = record.OriginalUri;
     }
 
