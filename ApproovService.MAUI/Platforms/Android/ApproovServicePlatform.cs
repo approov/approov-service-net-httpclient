@@ -19,7 +19,7 @@ public static partial class ApproovService
         catch (Java.Lang.Exception ex)
         {
             throw new InitializationFailureException(
-                $"Approov SDK initialization failed: {ex.Message}");
+                $"Approov SDK initialization failed: {ex.Message}", ex);
         }
     }
 
@@ -54,6 +54,12 @@ public static partial class ApproovService
     private static partial void PlatformSetDevKey(string devKey)
         => global::Com.Criticalblue.Approovsdk.Approov.SetDevKey(devKey);
 
+    private static partial void PlatformSetInstallAttrsInToken(string attrs)
+        => global::Com.Criticalblue.Approovsdk.Approov.SetInstallAttrsInToken(attrs);
+
+    private static partial long PlatformGetServerAdjustedCurrentTimeMS()
+        => global::Com.Criticalblue.Approovsdk.Approov.ServerAdjustedCurrentTimeMS;
+
     private static partial string? PlatformGetDeviceID()
         => global::Com.Criticalblue.Approovsdk.Approov.DeviceID;
 
@@ -85,11 +91,13 @@ public static partial class ApproovService
         }
     }
 
+    private const string LogTag = "ApproovService";
+
     // Routed to logcat so the messages survive a release build and are visible with
-    // `adb logcat -s Approov`.
+    // `adb logcat -s ApproovService`.
     private static partial void PlatformLog(ApproovLogLevel level, string message)
     {
-        const string tag = "Approov";
+        const string tag = LogTag;
         switch (level)
         {
             case ApproovLogLevel.Error: Android.Util.Log.Error(tag, message); break;
@@ -97,6 +105,14 @@ public static partial class ApproovService
             case ApproovLogLevel.Info: Android.Util.Log.Info(tag, message); break;
             default: Android.Util.Log.Debug(tag, message); break;
         }
+    }
+
+    // `adb shell setprop log.tag.ApproovService DEBUG` raises the level to debug without a
+    // rebuild (3.7 spec 5.6)
+    private static partial bool PlatformIsDebugLoggingForced()
+    {
+        try { return Android.Util.Log.IsLoggable(LogTag, Android.Util.LogPriority.Debug); }
+        catch (Exception) { return false; }
     }
 }
 
@@ -118,6 +134,11 @@ internal sealed class AndroidTokenFetchResult : IApproovTokenFetchResult
         "UNPROTECTED_URL" => ApproovTokenFetchStatus.UnprotectedUrl,
         "NO_APPROOV_SERVICE" => ApproovTokenFetchStatus.NoApproovService,
         "BAD_PAYLOAD" => ApproovTokenFetchStatus.BadPayload,
+        "BAD_URL" => ApproovTokenFetchStatus.BadUrl,
+        "BAD_KEY" => ApproovTokenFetchStatus.BadKey,
+        "NOT_INITIALIZED" => ApproovTokenFetchStatus.NotInitialized,
+        "NO_NETWORK_PERMISSION" => ApproovTokenFetchStatus.NoNetworkPermission,
+        "MISSING_LIB_DEPENDENCY" => ApproovTokenFetchStatus.MissingLibDependency,
         _ => ApproovTokenFetchStatus.InternalError
     };
     public string Token => _r.Token ?? "";

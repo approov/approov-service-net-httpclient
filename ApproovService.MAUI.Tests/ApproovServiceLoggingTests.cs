@@ -44,6 +44,9 @@ public class ApproovServiceLoggingTests : IDisposable
     {
         ApproovService.SetLoggingLevel(ApproovLogLevel.Error);
         ApproovService.Initialize("test-config");
+        // signing is off until installed (3.7 spec 3.1); install it so the request takes the
+        // signer's fail-open path
+        ApproovService.SetServiceMutator(Approov.Util.Sig.ApproovDefaultMessageSigning.Combined());
         Assert.DoesNotContain(ApproovService.LogLines,
             line => line.Contains("[Info]"));
 
@@ -60,6 +63,7 @@ public class ApproovServiceLoggingTests : IDisposable
         // A request that proceeds without a message signature must be visible to the
         // operator. This is the path that was silent in every release build.
         ApproovService.Initialize("test-config");
+        ApproovService.SetServiceMutator(Approov.Util.Sig.ApproovDefaultMessageSigning.Combined());
         var request = new HttpRequestMessage(HttpMethod.Get, "https://example.com/api");
 
         var result = ApproovService.UpdateRequestWithApproov(request);

@@ -18,49 +18,23 @@ public class ApproovServiceSdkTests : IDisposable
         ApproovService.ResetForTesting();
     }
 
-    [Fact]
-    public void Precheck_NotInitialized_Throws()
+#pragma warning disable CS0618 // Precheck is deprecated; these tests cover its 3.7 behavior
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("dummy-config")]
+    public void Precheck_IsDeprecated_MakesNoFetchAndWarnsOnce(string? config)
     {
-        Assert.Throws<InitializationFailureException>(() => ApproovService.Precheck());
-    }
-
-    [Fact]
-    public void Precheck_BypassMode_ThrowsPermanentExceptionWithoutSdkCall()
-    {
-        ApproovService.Initialize("");
-        Assert.Throws<PermanentException>(() => ApproovService.Precheck());
-        Assert.Equal(0, ApproovService.FetchCallCount);
-        Assert.Equal(0, ApproovService.SecureStringCallCount);
-    }
-
-    [Fact]
-    public void Precheck_Initialized_FetchesDummySecureStringKey()
-    {
-        ApproovService.Initialize("dummy-config");
-        ApproovService.NextSecureStringResult = new StubTokenFetchResult
-            { Status = ApproovTokenFetchStatus.UnknownKey };
+        // 3.7 spec 5.1: Precheck makes no Approov fetch in any state, logs one deprecation
+        // warning per process and returns without an exception.
+        if (config != null) ApproovService.Initialize(config);
+        ApproovService.Precheck();
         ApproovService.Precheck();
         Assert.Equal(0, ApproovService.FetchCallCount);
-        Assert.Equal(1, ApproovService.SecureStringCallCount);
-        Assert.Equal("precheck-dummy-key", ApproovService.LastSecureStringKey);
-        Assert.Null(ApproovService.LastSecureStringNewDef);
+        Assert.Equal(0, ApproovService.SecureStringCallCount);
+        Assert.Single(ApproovService.LogLines, l => l.Contains("[Warning]") && l.Contains("Precheck is deprecated"));
     }
-
-    [Fact]
-    public void Precheck_Rejected_ThrowsRejectionException()
-    {
-        ApproovService.Initialize("dummy-config");
-        ApproovService.NextSecureStringResult = new StubTokenFetchResult
-        {
-            Status = ApproovTokenFetchStatus.Rejected,
-            ARC = "ARC-123",
-            RejectionReasons = "rooted"
-        };
-
-        var ex = Assert.Throws<RejectionException>(() => ApproovService.Precheck());
-        Assert.Equal("ARC-123", ex.ARC);
-        Assert.Equal("rooted", ex.RejectionReasons);
-    }
+#pragma warning restore CS0618
 
     [Fact]
     public void FetchApproovToken_NotInitialized_Throws()

@@ -19,7 +19,7 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         return identifier switch
         {
             "@method" => _request.Method.Method,
-            "@target-uri" => _request.RequestUri?.AbsoluteUri ?? "",
+            "@target-uri" => GetTargetUri(),
             "@path" => _request.RequestUri?.AbsolutePath ?? "/",
             "@authority" => _request.RequestUri?.Authority ?? "",
             "@scheme" => _request.RequestUri?.Scheme ?? "",
@@ -31,6 +31,15 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
                 $"Unsupported derived component: {identifier}"),
             _ => GetHeaderValue(identifier)
         };
+    }
+
+    // RFC 9421 section 2.2.2: the target URI as the stack sends it. A fragment is never sent,
+    // so it is not signed; AbsoluteUri already leaves out a default port.
+    private string GetTargetUri()
+    {
+        string uri = _request.RequestUri?.AbsoluteUri ?? "";
+        int hash = uri.IndexOf('#');
+        return hash < 0 ? uri : uri[..hash];
     }
 
     private string GetQuery()

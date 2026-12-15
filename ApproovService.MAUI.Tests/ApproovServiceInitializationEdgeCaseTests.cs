@@ -55,11 +55,11 @@ public class ApproovServiceInitializationEdgeCaseTests : IDisposable
     }
 
     [Fact]
-    public void Initialize_SameConfigWithReinitComment_CallsSdkAgain()
+    public void Initialize_SameConfigWithAnotherComment_IsForwardedToTheSdk()
     {
         ApproovService.Initialize("dummy-config");
         int callsBefore = ApproovService.InitCallCount;
-        ApproovService.Initialize("dummy-config", "reinit-test");
+        ApproovService.Initialize("dummy-config", "second-comment");
         Assert.Equal(callsBefore + 1, ApproovService.InitCallCount);
     }
 
@@ -156,8 +156,10 @@ public class ApproovServiceInitializationEdgeCaseTests : IDisposable
 
         Assert.False(ApproovService.IsInitialized());
         Assert.False(ApproovService.IsApproovEnabled());
-        Assert.True(ApproovService.GetSubstitutionHeaders().ContainsKey("Authorization"));
-        Assert.True(ApproovService.GetExclusionURLRegexs().ContainsKey("health"));
+        // spec 5.7(b): a failed initialize changes nothing, so the layer is still not
+        // initialized and the getters still throw
+        Assert.Throws<InitializationFailureException>(() => ApproovService.GetSubstitutionHeaders());
+        Assert.Throws<InitializationFailureException>(() => ApproovService.GetExclusionURLRegexs());
     }
 
     [Fact]
@@ -172,9 +174,9 @@ public class ApproovServiceInitializationEdgeCaseTests : IDisposable
     public void Initialize_ExplicitComment_ForwardsVerbatim()
     {
         ApproovService.Initialize("dummy-config");
-        ApproovService.Initialize("dummy-config", "reinit-x");
+        ApproovService.Initialize("dummy-config", "comment-x");
         Assert.False(ApproovService.LastInitCommentWasNull);
-        Assert.Equal("reinit-x", ApproovService.LastInitComment);
+        Assert.Equal("comment-x", ApproovService.LastInitComment);
     }
 
     [Fact]

@@ -62,7 +62,7 @@ public class ApproovServiceQueryParamSubstitutionTests : IDisposable
     }
 
     [Fact]
-    public void UpdateRequest_QueryParamSubstitutionNetworkFailure_ProceedsUnchanged()
+    public void UpdateRequest_QueryParamSubstitutionNetworkFailure_SendsStatus()
     {
         ApproovService.Initialize("dummy-config");
         ApproovService.AddSubstitutionQueryParam("api_key");
@@ -73,8 +73,9 @@ public class ApproovServiceQueryParamSubstitutionTests : IDisposable
 
         var response = ApproovService.UpdateRequestWithApproov(req);
 
+        // 3.7 spec 1.4: a failed secure string fetch writes the status name in its place
         Assert.Equal(ApproovFetchDecision.ShouldProceed, response.Decision);
-        Assert.Contains("api_key=placeholder", response.Request!.RequestUri!.Query);
+        Assert.Contains("api_key=NO_NETWORK", response.Request!.RequestUri!.Query);
     }
 
     [Fact]

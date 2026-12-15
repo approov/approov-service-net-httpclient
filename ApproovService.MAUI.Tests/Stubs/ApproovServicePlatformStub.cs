@@ -25,6 +25,7 @@ public static partial class ApproovService
 
     // New: user-property tracking (for telemetry tests)
     internal static string? LastUserProperty = null;
+    internal static bool UserPropertyShouldThrow = false;
 
     // New: data-hash tracking (for binding header tests)
     internal static int SetDataHashCallCount = 0;
@@ -35,6 +36,8 @@ public static partial class ApproovService
 
     // New: secure-string result override (for substitution edge-case tests)
     internal static StubTokenFetchResult? NextSecureStringResult = null;
+    // When set, answers every secure string fetch (after NextSecureStringResult).
+    internal static Func<string, StubTokenFetchResult>? SecureStringResultFor = null;
     internal static int SecureStringCallCount = 0;
     internal static string? LastSecureStringKey = null;
     internal static string? LastSecureStringNewDef = null;
@@ -58,8 +61,16 @@ public static partial class ApproovService
     internal static string? FetchConfigResult = null;
     internal static int FetchConfigCallCount = 0;
 
+    // 3.7: install attributes, server time and forced debug logging
+    internal static string? LastInstallAttrs = null;
+    internal static Exception? InstallAttrsException = null;
+    internal static long? ServerAdjustedTimeMS = null;
+    internal static Exception? ServerAdjustedTimeException = null;
+    internal static bool DebugLoggingForced = false;
+
     // New: pinning controls
     internal static string? PinsJson = null;
+    internal static Exception? PinsException = null;
     internal static string? LastPinType = null;
     internal static int PinsCallCount = 0;
     internal static byte[]? PublicKeyBytes = null;
@@ -88,6 +99,9 @@ public static partial class ApproovService
         LastInitComment = null;
         LastInitCommentWasNull = false;
         LastUserProperty = null;
+        UserPropertyShouldThrow = false;
+        SecureStringResultFor = null;
+        InstallAttrsException = null;
         SetDataHashCallCount = 0;
         LastDataHashValue = null;
         BlockTokenFetch = false;
@@ -113,11 +127,35 @@ public static partial class ApproovService
         FetchConfigResult = null;
         FetchConfigCallCount = 0;
         PinsJson = null;
+        PinsException = null;
         LastPinType = null;
         PinsCallCount = 0;
         PublicKeyBytes = null;
         ExtractReturnsNull = false;
+        LastInstallAttrs = null;
+        ServerAdjustedTimeMS = null;
+        ServerAdjustedTimeException = null;
+        DebugLoggingForced = false;
     }
+
+    // Makes hosts Approov API domains (keys of the SDK pin set) with no pins of their own.
+    // A token fetch failure is decided by the mutator only for a listed host (spec 1.3).
+    internal static void ListHosts(params string[] hosts)
+        => PinsJson = "{" + string.Join(",", hosts.Select(h => $"\"{h}\":[]")) + "}";
+
+    private static partial void PlatformSetInstallAttrsInToken(string attrs)
+    {
+        if (InstallAttrsException != null) throw InstallAttrsException;
+        LastInstallAttrs = attrs;
+    }
+
+    private static partial long PlatformGetServerAdjustedCurrentTimeMS()
+    {
+        if (ServerAdjustedTimeException != null) throw ServerAdjustedTimeException;
+        return ServerAdjustedTimeMS ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    }
+
+    private static partial bool PlatformIsDebugLoggingForced() => DebugLoggingForced;
 
     private static partial bool PlatformInitializeSdk(string config, string? comment)
     {
@@ -139,6 +177,7 @@ public static partial class ApproovService
 
     private static partial void PlatformSetUserProperty(string property)
     {
+        if (UserPropertyShouldThrow) throw new InvalidOperationException("stub setUserProperty failure");
         LastUserProperty = property;
     }
 
@@ -161,6 +200,7 @@ public static partial class ApproovService
         LastSecureStringKey = key;
         LastSecureStringNewDef = newDef;
         if (NextSecureStringResult != null) { var r = NextSecureStringResult; NextSecureStringResult = null; return r; }
+        if (SecureStringResultFor != null) return SecureStringResultFor(key);
         return new StubTokenFetchResult { Status = ApproovTokenFetchStatus.Success, SecureString = "stub-secret" };
     }
 
@@ -216,6 +256,7 @@ public static partial class ApproovService
     {
         PinsCallCount++;
         LastPinType = pinType;
+        if (PinsException != null) throw PinsException;
         return PinsJson;
     }
 

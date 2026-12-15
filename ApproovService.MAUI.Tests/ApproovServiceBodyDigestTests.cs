@@ -1,8 +1,10 @@
+#pragma warning disable CS0618 // SetBodyDigestEnabled is obsolete; kept for compatibility
 using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using Approov.Util.Sig;
 
 namespace Approov.Tests;
 
@@ -40,6 +42,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
         ApproovTokenFetchStatus status)
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = status };
         var req = PostWith(new StringContent("{\"key\":\"value\"}"));
@@ -54,6 +57,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_ProtectedPost_DefaultSignerAddsContentDigestHeader()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var req = PostWith(new StringContent("{\"key\":\"value\"}"));
 
         await SendAsync(req);
@@ -69,6 +73,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_ExistingHeader_IsReplacedInsteadOfDuplicated()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var req = PostWith(new StringContent("current-body"));
         req.Content!.Headers.TryAddWithoutValidation(
             "Content-Digest", "sha-256=:c3RhbGU=:");
@@ -86,6 +91,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_ProtectedReplayableBody_AddsContentDigestHeader(string method)
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var req = new HttpRequestMessage(new HttpMethod(method), "https://example.com/api")
         {
             Content = new StringContent("body")
@@ -100,6 +106,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_GetRequest_NoContentDigestHeader()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com/api");
 
         await SendAsync(req);
@@ -111,6 +118,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_Disabled_ProtectedPostHasNoContentDigestHeader()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(false);
         var req = PostWith(new StringContent("hello"));
 
@@ -123,6 +131,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_MemoryStreamBody_IsDigested()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var req = PostWith(new StreamContent(
             new System.IO.MemoryStream(new byte[] { 1, 2, 3 })));
 
@@ -135,6 +144,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_DefaultMode_NonSeekableBody_ProceedsWithoutDigest()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var inner = new NoOpHandler();
         var req = PostWith(new StreamContent(
             new NonSeekableStream(new byte[] { 1, 2, 3 })));
@@ -150,6 +160,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_RequiredMode_NonSeekableBody_FailsAndDoesNotSend()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(true, required: true);
         var inner = new NoOpHandler();
         var req = PostWith(new StreamContent(
@@ -164,6 +175,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_RequiredMode_RepeatableBody_AddsContentDigestHeader()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(true, required: true);
         var req = PostWith(new StringContent("{\"key\":\"value\"}"));
 
@@ -176,6 +188,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_RequiredMode_NoBody_FailsClosed()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(true, required: true);
         var inner = new NoOpHandler();
         var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com/api");
@@ -189,6 +202,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_DisabledWithRequired_DisabledWins()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(false, required: true);
         var inner = new NoOpHandler();
         var req = PostWith(new StreamContent(
@@ -205,6 +219,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_SingleArgOverload_ClearsRequiredMode()
     {
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(true, required: true);
         ApproovService.SetBodyDigestEnabled(true);
         var inner = new NoOpHandler();
@@ -224,8 +239,10 @@ public class ApproovServiceBodyDigestTests : IDisposable
         // mode is reset along with the rest of the runtime configuration. Matches React
         // Native, which resets on every initialize regardless of configuration equality.
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(true, required: true);
         ApproovService.Initialize("dummy-config");
+        InstallSigner();
         var inner = new NoOpHandler();
         var req = PostWith(new StreamContent(
             new NonSeekableStream(new byte[] { 1, 2, 3 })));
@@ -239,8 +256,10 @@ public class ApproovServiceBodyDigestTests : IDisposable
     public async Task BodyDigest_DifferentConfigReinitialize_RestoresOptionalDefault()
     {
         ApproovService.Initialize("config-a");
+        InstallSigner();
         ApproovService.SetBodyDigestEnabled(true, required: true);
         ApproovService.Initialize("config-b");
+        InstallSigner();
         var inner = new NoOpHandler();
         var req = PostWith(new StreamContent(
             new NonSeekableStream(new byte[] { 1, 2, 3 })));
@@ -250,6 +269,12 @@ public class ApproovServiceBodyDigestTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(inner.Reached);
     }
+
+    // 3.7 spec 3.1 (decision D1): signing is off until the app installs a signer. Each
+    // Initialize discards a custom mutator, so the tests install the default signer after it.
+    private static void InstallSigner() => ApproovService.SetServiceMutator(
+        new ApproovDefaultMessageSigning().SetDefaultFactory(
+            ApproovDefaultMessageSigning.GenerateDefaultSignatureParametersFactory()));
 
     private static HttpRequestMessage PostWith(HttpContent content) =>
         new(HttpMethod.Post, "https://example.com/api") { Content = content };

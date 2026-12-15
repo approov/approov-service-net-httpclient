@@ -9,7 +9,20 @@ public class ApproovMessageHandler : DelegatingHandler
 {
     private const int MaximumAutomaticRedirects = 50;
 
-    public ApproovMessageHandler() : base(CreatePlatformHandler()) { }
+    // True when this handler built its transport and can replace it when the pins change.
+    private readonly bool _ownsTransport;
+    // The pin generation of the last request through a caller-supplied transport, or -1.
+    private long _callerTransportPinGeneration = -1;
+
+    public ApproovMessageHandler() : this(CreatePlatformHandler) { }
+
+    // The transport is made by the factory, and made again when the Approov pins change.
+    internal ApproovMessageHandler(Func<HttpMessageHandler> transportFactory)
+        : base(new PinGenerationTransport(transportFactory))
+    {
+        _ownsTransport = true;
+    }
+
     public ApproovMessageHandler(HttpMessageHandler inner)
         : base(EnsurePinningOnTerminal(DisableInnerAutomaticRedirects(inner))) { }
 
@@ -43,6 +56,7 @@ public class ApproovMessageHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        if (!_ownsTransport) WarnIfCallerTransportHasOldPins();
         HttpRequestMessage currentRequest = request;
         HttpRequestMessage? ownedRedirectRequest = null;
         try
@@ -154,9 +168,9 @@ public class ApproovMessageHandler : DelegatingHandler
         HttpMethod method = rewriteToGet ? HttpMethod.Get : previous.Method;
         bool sameOrigin = previous.RequestUri != null
             && IsSameOrigin(previous.RequestUri, redirectUri);
-        if (!sameOrigin)
-            redirectUri = RemoveSubstitutionQueryParameters(redirectUri);
 
+        // The target URL is left exactly as the server sent it (spec 7.3): the layer never
+        // rewrites it, and its query is the server's, so no value in it is looked up.
         var redirected = new HttpRequestMessage(method, redirectUri)
         {
             Version = previous.Version,
@@ -165,10 +179,14 @@ public class ApproovMessageHandler : DelegatingHandler
         foreach (var option in previous.Options)
             redirected.Options.Set(
                 new HttpRequestOptionsKey<object?>(option.Key), option.Value);
-        redirected.Options.Set(ApproovService.SkipSubstitutionsOption, true);
+        redirected.Options.Set(ApproovService.ServerQueryOption, true);
 
-        var (tokenHeader, _) = ApproovService.GetApproovTokenHeader();
-        string? traceHeader = ApproovService.GetApproovTraceIDHeader();
+        // The protection record of the previous hop travels in the options, so the Approov
+        // pipeline strips what it added (the token and trace headers, the signatures and each
+        // substituted value, restored to the app's placeholder) and then protects the target
+        // as a new request. The signature headers are removed here as well, as before.
+        string tokenHeader = ApproovService.GetTokenHeader();
+        string? traceHeader = ApproovService.GetTraceIDHeader();
         var strippedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             tokenHeader,
@@ -185,14 +203,14 @@ public class ApproovMessageHandler : DelegatingHandler
         }
         if (!sameOrigin)
         {
+            // The layer follows redirects in place of the framework, so it drops what the
+            // framework drops: .NET 9 SocketsHttpHandler drops Authorization on a cross-origin
+            // redirect and keeps Cookie and the app's other headers. Spec 7.3 leaves the app's
+            // headers to the network stack, so the binding header stays and binds the
+            // target's token. The app's secure string placeholders stay, and are substituted
+            // only if the target is a protected channel.
             strippedHeaders.Add("Authorization");
             strippedHeaders.Add("Proxy-Authorization");
-            strippedHeaders.Add("Cookie");
-            string? bindingHeader = ApproovService.GetBindingHeader();
-            if (bindingHeader != null) strippedHeaders.Add(bindingHeader);
-            foreach (string substitutionHeader in
-                ApproovService.GetSubstitutionHeaders().Keys)
-                strippedHeaders.Add(substitutionHeader);
         }
 
         foreach (var header in previous.Headers)
@@ -233,26 +251,6 @@ public class ApproovMessageHandler : DelegatingHandler
         return redirected;
     }
 
-    private static Uri RemoveSubstitutionQueryParameters(Uri uri)
-    {
-        HashSet<string> substitutionKeys = ApproovService.GetSubstitutionQueryParams();
-        if (substitutionKeys.Count == 0 || string.IsNullOrEmpty(uri.Query)) return uri;
-
-        string rawQuery = uri.Query.TrimStart('?');
-        string[] retained = rawQuery.Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Where(part =>
-            {
-                string encodedName = part.Split('=', 2)[0];
-                return !substitutionKeys.Contains(Uri.UnescapeDataString(encodedName));
-            })
-            .ToArray();
-        if (retained.Length == rawQuery.Split('&',
-                StringSplitOptions.RemoveEmptyEntries).Length)
-            return uri;
-
-        return new UriBuilder(uri) { Query = string.Join("&", retained) }.Uri;
-    }
-
     private static bool IsSameOrigin(Uri first, Uri second)
         => string.Equals(first.Scheme, second.Scheme, StringComparison.OrdinalIgnoreCase)
             && string.Equals(first.IdnHost, second.IdnHost,
@@ -261,6 +259,104 @@ public class ApproovMessageHandler : DelegatingHandler
 
     private sealed record SentRequest(HttpResponseMessage Response,
         HttpRequestMessage Request);
+
+    // A caller-supplied transport cannot be made again, so its pooled connections stay in
+    // use after the pins change. The layer cannot see which connection a request uses, so it
+    // logs the condition once for each change.
+    private void WarnIfCallerTransportHasOldPins()
+    {
+        long generation = ApproovService.PinGeneration;
+        long previous = Interlocked.Exchange(ref _callerTransportPinGeneration, generation);
+        if (previous != -1 && previous != generation)
+            ApproovService.Log(ApproovLogLevel.Warning,
+                "Approov pins changed: a caller-supplied handler keeps the connections it "
+                + "has open, and they were checked against the old pins. Use the "
+                + "parameterless ApproovMessageHandler, or set a PooledConnectionLifetime "
+                + "on the handler.");
+    }
+
+    /// <summary>
+    /// The transport the layer builds for itself. When the pin generation changes, new
+    /// requests go to a new transport, so that a pooled connection checked against the old
+    /// pins is not used again. A replaced transport is kept until this handler is disposed:
+    /// a request on it can still be reading its response, and its idle connections close at
+    /// its idle timeout. Pin changes are rare, so few transports are kept. Each new transport
+    /// gets the cookie container of the first one, so that a pin change keeps the cookies.
+    /// The iOS handler uses the cookie storage of the system, so it needs no container.
+    /// </summary>
+    private sealed class PinGenerationTransport : HttpMessageHandler
+    {
+        private readonly Func<HttpMessageHandler> _factory;
+        private readonly object _lock = new();
+        private readonly List<HttpMessageInvoker> _replaced = new();
+        private HttpMessageInvoker? _current;
+        private System.Net.CookieContainer? _cookies;
+        private long _generation;
+        private bool _disposed;
+
+        internal PinGenerationTransport(Func<HttpMessageHandler> factory) => _factory = factory;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+            => Current().SendAsync(request, cancellationToken);
+
+        private HttpMessageInvoker Current()
+        {
+            long generation = ApproovService.PinGeneration;
+            lock (_lock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_current == null || generation != _generation)
+                {
+                    if (_current != null)
+                    {
+                        _replaced.Add(_current);
+                        ApproovService.Log(ApproovLogLevel.Debug,
+                            "Approov pins changed: new transport for new connections");
+                    }
+                    _current = new HttpMessageInvoker(ShareCookies(_factory()), disposeHandler: true);
+                    _generation = generation;
+                }
+                return _current;
+            }
+        }
+
+        // Called under _lock, before the new handler sends a request: a cookie container
+        // cannot change after that.
+        private HttpMessageHandler ShareCookies(HttpMessageHandler handler)
+        {
+            switch (handler)
+            {
+                case HttpClientHandler h when h.UseCookies:
+                    if (_cookies == null) _cookies = h.CookieContainer;
+                    else h.CookieContainer = _cookies;
+                    break;
+                case SocketsHttpHandler h when h.UseCookies:
+                    if (_cookies == null) _cookies = h.CookieContainer;
+                    else h.CookieContainer = _cookies;
+                    break;
+            }
+            return handler;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_lock)
+                {
+                    if (!_disposed)
+                    {
+                        _disposed = true;
+                        _current?.Dispose();
+                        foreach (var invoker in _replaced) invoker.Dispose();
+                        _replaced.Clear();
+                    }
+                }
+            }
+            base.Dispose(disposing);
+        }
+    }
 
     private static HttpMessageHandler CreatePlatformHandler()
     {

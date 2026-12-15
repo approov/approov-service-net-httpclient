@@ -263,6 +263,7 @@ public class ApproovMessageHandlerTests : IDisposable
     public async Task SendAsync_ShouldRetryDecision_ThrowsRetryableErrorWithoutSending()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoNetwork, Token = "" };
         var inner = new FakeHandler(HttpStatusCode.OK);
@@ -279,6 +280,7 @@ public class ApproovMessageHandlerTests : IDisposable
     public async Task SendAsync_ShouldFailDecision_ThrowsApproovException()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.Rejected, ARC = "ARC1", RejectionReasons = "r1" };
         var inner = new FakeHandler(HttpStatusCode.OK);
@@ -288,13 +290,141 @@ public class ApproovMessageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task SendAsync_NotInitialized_ThrowsInitializationFailureException()
+    public async Task SendAsync_NotInitialized_SendsRequestUntouched()
     {
+        // 3.7 spec 5.7(f): a request before any Initialize goes out without Approov processing
         var inner = new FakeHandler(HttpStatusCode.OK);
         var handler = new ApproovMessageHandler(inner, automaticRedirectsAlreadyDisabled: true);
         var client = new HttpClient(handler);
-        await Assert.ThrowsAsync<InitializationFailureException>(
-            () => client.GetAsync("https://example.com"));
+        var response = await client.GetAsync("https://example.com");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(inner.Reached);
+    }
+
+    // Requirements section 4 "Dynamic Pinning Updates" and spec 2.4: a connection checked
+    // against old pins must not carry requests after the pins change. .NET gives the layer no
+    // access to the certificate of a pooled connection, so the transport the layer owns is
+    // replaced, and its pooled connections are no longer used.
+    [Fact]
+    public async Task OwnedTransport_PinSetChanges_NextRequestUsesANewTransport()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+
+        await client.GetAsync("https://example.com/1");
+        await client.GetAsync("https://example.com/2");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-b\"]}";
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "t", IsForceApplyPins = true });
+        await client.GetAsync("https://example.com/3");
+        await client.GetAsync("https://example.com/4");
+
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(2, transports[0].Requests);
+        Assert.Equal(2, transports[1].Requests);
+    }
+
+    [Fact]
+    public async Task OwnedTransport_PinSetChanges_CookiesCarryToTheNewTransport()
+    {
+        // A pin change replaces the transport, which must not drop the cookies of the old one.
+        int port;
+        using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+        }
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        var cookieSeen = new List<string?>();
+        var server = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var context = await listener.GetContextAsync();
+                cookieSeen.Add(context.Request.Headers["Cookie"]);
+                if (i == 0) context.Response.AppendHeader("Set-Cookie", "sid=1; Path=/");
+                context.Response.StatusCode = 200;
+                context.Response.Close();
+            }
+        });
+        ApproovService.Initialize("dummy-config");
+        int transports = 0;
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { transports++; return new HttpClientHandler { AllowAutoRedirect = false }; }));
+
+        ApproovService.NotePins("{\"example.com\":[\"pin-a\"]}");
+        await client.GetAsync($"http://127.0.0.1:{port}/1");
+        ApproovService.NotePins("{\"example.com\":[\"pin-b\"]}");
+        await client.GetAsync($"http://127.0.0.1:{port}/2");
+        await server;
+
+        Assert.Equal(2, transports);
+        Assert.Null(cookieSeen[0]);
+        Assert.Equal("sid=1", cookieSeen[1]);
+    }
+
+    [Fact]
+    public async Task OwnedTransport_ForceApplyPinsWithTheSamePins_KeepsTheTransport()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+
+        await client.GetAsync("https://example.com/1");
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "t", IsForceApplyPins = true });
+        await client.GetAsync("https://example.com/2");
+
+        Assert.Single(transports);
+    }
+
+    [Fact]
+    public async Task OwnedTransport_FirstPinsArriveAfterTheFirstRequest_NextRequestUsesANewTransport()
+    {
+        // spec 2.4: the 3.7.0 SDK can return no pins until the first token fetch. A connection
+        // made on OS trust alone must not carry requests once the pins are known.
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{}";
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+
+        await client.GetAsync("https://example.com/1");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        await client.GetAsync("https://example.com/2");
+        await client.GetAsync("https://example.com/3");
+
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(2, transports[1].Requests);
+    }
+
+    [Fact]
+    public async Task CallerSuppliedTransport_PinSetChanges_LogsAWarningOnce()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-a\"]}";
+        var inner = new CountingTransport();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+
+        await client.GetAsync("https://example.com/1");
+        ApproovService.PinsJson = "{\"example.com\":[\"pin-b\"]}";
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "t", IsForceApplyPins = true });
+        await client.GetAsync("https://example.com/2");
+        await client.GetAsync("https://example.com/3");
+
+        Assert.Equal(3, inner.Requests);
+        Assert.Single(ApproovService.LogLines, l => l.StartsWith("[Warning]")
+            && l.Contains("caller-supplied handler") && l.Contains("pins changed"));
     }
 
     [Fact]
@@ -337,6 +467,7 @@ public class ApproovMessageHandlerTests : IDisposable
     public async Task SendAsync_Redirect_ReprocessesFinalUriWithoutStaleApproovHeaders()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.SetServiceMutator(Approov.Util.Sig.ApproovDefaultMessageSigning.Combined());
         SetInstallSignatureResult();
         ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
         {
@@ -399,12 +530,15 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.True(inner.Requests[0].Headers.Contains("Authorization"));
         Assert.True(inner.Requests[0].Headers.Contains("X-Api-Key"));
         Assert.False(inner.Requests[1].Headers.Contains("Authorization"));
-        Assert.False(inner.Requests[1].Headers.Contains("X-Api-Key"));
+        // 3.7 spec 7.3: the secret is stripped and the app's placeholder restored; the target
+        // is not an Approov API, so the placeholder goes out as the app wrote it
+        Assert.Equal("secure-string-key",
+            Assert.Single(inner.Requests[1].Headers.GetValues("X-Api-Key")));
         Assert.Equal(1, ApproovService.SecureStringCallCount);
     }
 
     [Fact]
-    public async Task SendAsync_SameOriginRedirect_DoesNotSubstituteResolvedSecretAgain()
+    public async Task SendAsync_SameOriginRedirect_SubstitutesFromPlaceholderNotFromSecret()
     {
         ApproovService.Initialize("dummy-config");
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -417,11 +551,86 @@ public class ApproovMessageHandlerTests : IDisposable
 
         var response = await client.SendAsync(request);
 
+        // 3.7 spec 7.3: the redirect is protected as a new request from the app's placeholder,
+        // so the key (never the secret) is looked up again for the second hop
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(1, ApproovService.SecureStringCallCount);
+        Assert.Equal(2, ApproovService.SecureStringCallCount);
+        Assert.Equal("secure-string-key", ApproovService.LastSecureStringKey);
         Assert.Equal(2, inner.Requests.Count);
         Assert.Equal("stub-secret",
             Assert.Single(inner.Requests[1].Headers.GetValues("X-Api-Key")));
+    }
+
+    [Fact]
+    public async Task SendAsync_SameUrlRedirect_RestoresAndSubstitutesQueryAgain()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionQueryParam("k");
+        var inner = new ScriptedHandler((req, hop) => hop == 1
+            ? ScriptedHandler.Redirect(req.RequestUri!, HttpStatusCode.TemporaryRedirect)
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+
+        var response = await client.GetAsync("https://example.com/p?k=key1");
+
+        // 3.7 spec 7.3: the attempt's URL is the one the protection was applied to, so the
+        // query placeholder is restored and the secure string is fetched again
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, inner.Sent.Count);
+        Assert.Equal("https://example.com/p?k=stub-secret", inner.Sent[0].Url);
+        Assert.Equal("https://example.com/p?k=stub-secret", inner.Sent[1].Url);
+        Assert.Equal(2, ApproovService.SecureStringCallCount);
+    }
+
+    [Fact]
+    public async Task SendAsync_RedirectEchoingSecretToAnotherUrl_IsLeftAsTheServerSentIt()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionQueryParam("k");
+        var inner = new ScriptedHandler((req, hop) => hop == 1
+            ? ScriptedHandler.Redirect(new Uri("https://example.com/next?k=stub-secret"))
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+
+        await client.GetAsync("https://example.com/p?k=key1");
+
+        // 3.7 spec 7.3: a value the server echoed into another URL is the server's; the
+        // layer neither restores nor looks it up
+        Assert.Equal("https://example.com/next?k=stub-secret", inner.Sent[1].Url);
+        Assert.Equal(1, ApproovService.SecureStringCallCount);
+    }
+
+    [Fact]
+    public async Task SendAsync_CrossOriginRedirect_FieldAppendedToSubstitutedHeader_SecretDoesNotLeak()
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AddSubstitutionHeader("X-Api-Key", null);
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.Success, Token = "first-token" });
+        ApproovService.FetchResults.Enqueue(new StubTokenFetchResult
+            { Status = ApproovTokenFetchStatus.UnknownUrl });
+        var inner = new ScriptedHandler(
+            (req, hop) => hop == 1
+                ? ScriptedHandler.Redirect(new Uri("https://other.example/final"))
+                : new HttpResponseMessage(HttpStatusCode.OK),
+            touch: (req, hop) =>
+            {
+                if (hop == 1) req.Headers.TryAddWithoutValidation("X-Api-Key", "extra");
+            });
+        using var client = new HttpClient(new ApproovMessageHandler(
+            inner, automaticRedirectsAlreadyDisabled: true));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.com/start");
+        request.Headers.Add("X-Api-Key", "secure-string-key");
+
+        await client.SendAsync(request);
+
+        // requirements 94(2): no value the layer installed reaches another host, compared
+        // field by field. The field another handler added is kept.
+        Assert.Equal(new[] { "stub-secret", "extra" }, inner.Sent[0].Headers["X-Api-Key"]);
+        Assert.Equal("https://other.example/final", inner.Sent[1].Url);
+        Assert.Equal(new[] { "secure-string-key", "extra" }, inner.Sent[1].Headers["X-Api-Key"]);
     }
 
     [Fact]
@@ -444,7 +653,7 @@ public class ApproovMessageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task SendAsync_CrossOriginRedirect_StripsSubstitutionQueryParameters()
+    public async Task SendAsync_CrossOriginRedirect_LeavesServerQueryUntouched()
     {
         ApproovService.Initialize("dummy-config");
         ApproovService.AddSubstitutionQueryParam("api_key");
@@ -459,10 +668,11 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, ApproovService.SecureStringCallCount);
         Assert.Equal(2, inner.Requests.Count);
+        // 3.7 spec 7.3: the layer never rewrites the Location URL, and the server's query is
+        // not the app's, so no value in it is looked up
         string finalQuery = Uri.UnescapeDataString(
             inner.Requests[1].RequestUri!.Query);
-        Assert.DoesNotContain("api_key", finalQuery,
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("api_key=reflected", finalQuery);
         Assert.Contains("keep=a b", finalQuery);
         Assert.Contains("encoded-name=value", finalQuery);
     }
@@ -602,6 +812,54 @@ public class ApproovMessageHandlerTests : IDisposable
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 { RequestMessage = request });
+        }
+    }
+
+    // Records the URL and header fields of each hop as sent, and answers from a script.
+    private sealed class ScriptedHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, int, HttpResponseMessage> _respond;
+        private readonly Action<HttpRequestMessage, int>? _touch;
+        internal List<(string Url, Dictionary<string, string[]> Headers)> Sent { get; } = new();
+
+        internal ScriptedHandler(Func<HttpRequestMessage, int, HttpResponseMessage> respond,
+            Action<HttpRequestMessage, int>? touch = null)
+        {
+            _respond = respond;
+            _touch = touch;
+        }
+
+        internal static HttpResponseMessage Redirect(Uri location,
+            HttpStatusCode status = HttpStatusCode.Found)
+        {
+            var response = new HttpResponseMessage(status);
+            response.Headers.Location = location;
+            return response;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            int hop = Sent.Count + 1;
+            _touch?.Invoke(request, hop);
+            Sent.Add((request.RequestUri!.AbsoluteUri, request.Headers.ToDictionary(
+                h => h.Key, h => h.Value.ToArray(), StringComparer.OrdinalIgnoreCase)));
+            var response = _respond(request, hop);
+            response.RequestMessage = request;
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class CountingTransport : HttpMessageHandler
+    {
+        private int _requests;
+        internal int Requests => _requests;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requests);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request });
         }
     }
 
