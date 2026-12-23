@@ -62,6 +62,22 @@ Add these permissions to the Android manifest of your app:
 
 `ACCESS_NETWORK_STATE` is required. Without it the SDK cannot query connectivity, and every token fetch fails with `INTERNAL_ERROR`. Initialization, `GetDeviceID()` and message signing still appear to work.
 
+In the same manifest, add `tools:replace="android:label"` to the `application` element, and the `tools` namespace to the `manifest` element. Keep the other attributes:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+    <application tools:replace="android:label" ...>
+```
+
+The Approov SDK manifest has its own `android:label`. Without this attribute, the build of an app that sets `ApplicationTitle` fails with `AMM0000` errors about `application@label`. The app keeps its own name.
+
+The Android build also needs a minimum version of 23. The MAUI project template sets 21, so change it in your `.csproj`:
+
+```xml
+<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">23.0</SupportedOSPlatformVersion>
+```
+
 The package supports Android 6.0 (API level 23) and later, and iOS 15.0 and later. iOS needs no `Info.plist` changes. If your app targets Android 11 (API level 30) or later, read [this section](https://approov.io/docs/latest/approov-usage-documentation/#targeting-android-11-and-above) of the Approov documentation.
 
 ## INITIALIZING

@@ -422,7 +422,7 @@ A secure string that the package does not deliver is logged at `Debug`, with the
 | Minimum version | API 23 (Android 6.0) | iOS 15.0 |
 | Target framework | `net9.0-android` | `net9.0-ios` |
 | SDK artifact | `libs/approov.aar` | `iOS.Binding/libs/Approov.xcframework` |
-| Manifest or plist changes | the `INTERNET` and `ACCESS_NETWORK_STATE` permissions | none |
+| Manifest or plist changes | the `INTERNET` and `ACCESS_NETWORK_STATE` permissions, and `tools:replace="android:label"` | none |
 
 `ACCESS_NETWORK_STATE` is required. Without it the SDK cannot query connectivity, and every token fetch fails with `INTERNAL_ERROR`. `Initialize`, `GetDeviceID()` and message signing still appear to work. See the [README](README.md) for how to get and place the SDK binaries.
 
