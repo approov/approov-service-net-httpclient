@@ -270,7 +270,7 @@ public class ApproovServiceBodyDigestTests : IDisposable
         Assert.True(inner.Reached);
     }
 
-    // 3.7 spec 3.1 (decision D1): signing is off until the app installs a signer. Each
+    // Signing is off until the app installs a signer. Each
     // Initialize discards a custom mutator, so the tests install the default signer after it.
     private static void InstallSigner() => ApproovService.SetServiceMutator(
         new ApproovDefaultMessageSigning().SetDefaultFactory(

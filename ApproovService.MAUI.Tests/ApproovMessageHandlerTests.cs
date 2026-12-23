@@ -292,7 +292,7 @@ public class ApproovMessageHandlerTests : IDisposable
     [Fact]
     public async Task SendAsync_NotInitialized_SendsRequestUntouched()
     {
-        // 3.7 spec 5.7(f): a request before any Initialize goes out without Approov processing
+        // a request before any Initialize goes out without Approov processing
         var inner = new FakeHandler(HttpStatusCode.OK);
         var handler = new ApproovMessageHandler(inner, automaticRedirectsAlreadyDisabled: true);
         var client = new HttpClient(handler);
@@ -301,8 +301,7 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.True(inner.Reached);
     }
 
-    // Requirements section 4 "Dynamic Pinning Updates" and spec 2.4: a connection checked
-    // against old pins must not carry requests after the pins change. .NET gives the layer no
+    // A connection checked against old pins must not carry requests after the pins change. .NET gives the layer no
     // access to the certificate of a pooled connection, so the transport the layer owns is
     // replaced, and its pooled connections are no longer used.
     [Fact]
@@ -389,7 +388,7 @@ public class ApproovMessageHandlerTests : IDisposable
     [Fact]
     public async Task OwnedTransport_FirstPinsArriveAfterTheFirstRequest_NextRequestUsesANewTransport()
     {
-        // spec 2.4: the 3.7.0 SDK can return no pins until the first token fetch. A connection
+        // The 3.7.0 SDK can return no pins until the first token fetch. A connection
         // made on OS trust alone must not carry requests once the pins are known.
         ApproovService.Initialize("dummy-config");
         ApproovService.PinsJson = "{}";
@@ -530,7 +529,7 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.True(inner.Requests[0].Headers.Contains("Authorization"));
         Assert.True(inner.Requests[0].Headers.Contains("X-Api-Key"));
         Assert.False(inner.Requests[1].Headers.Contains("Authorization"));
-        // 3.7 spec 7.3: the secret is stripped and the app's placeholder restored; the target
+        // the secret is stripped and the app's placeholder restored; the target
         // is not an Approov API, so the placeholder goes out as the app wrote it
         Assert.Equal("secure-string-key",
             Assert.Single(inner.Requests[1].Headers.GetValues("X-Api-Key")));
@@ -551,7 +550,7 @@ public class ApproovMessageHandlerTests : IDisposable
 
         var response = await client.SendAsync(request);
 
-        // 3.7 spec 7.3: the redirect is protected as a new request from the app's placeholder,
+        // the redirect is protected as a new request from the app's placeholder,
         // so the key (never the secret) is looked up again for the second hop
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, ApproovService.SecureStringCallCount);
@@ -574,7 +573,7 @@ public class ApproovMessageHandlerTests : IDisposable
 
         var response = await client.GetAsync("https://example.com/p?k=key1");
 
-        // 3.7 spec 7.3: the attempt's URL is the one the protection was applied to, so the
+        // the attempt's URL is the one the protection was applied to, so the
         // query placeholder is restored and the secure string is fetched again
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, inner.Sent.Count);
@@ -596,7 +595,7 @@ public class ApproovMessageHandlerTests : IDisposable
 
         await client.GetAsync("https://example.com/p?k=key1");
 
-        // 3.7 spec 7.3: a value the server echoed into another URL is the server's; the
+        // a value the server echoed into another URL is the server's; the
         // layer neither restores nor looks it up
         Assert.Equal("https://example.com/next?k=stub-secret", inner.Sent[1].Url);
         Assert.Equal(1, ApproovService.SecureStringCallCount);
@@ -626,8 +625,8 @@ public class ApproovMessageHandlerTests : IDisposable
 
         await client.SendAsync(request);
 
-        // requirements 94(2): no value the layer installed reaches another host, compared
-        // field by field. The field another handler added is kept.
+        // No value the layer installed reaches another host, compared field by field. The
+        // field another handler added is kept.
         Assert.Equal(new[] { "stub-secret", "extra" }, inner.Sent[0].Headers["X-Api-Key"]);
         Assert.Equal("https://other.example/final", inner.Sent[1].Url);
         Assert.Equal(new[] { "secure-string-key", "extra" }, inner.Sent[1].Headers["X-Api-Key"]);
@@ -668,7 +667,7 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(2, ApproovService.SecureStringCallCount);
         Assert.Equal(2, inner.Requests.Count);
-        // 3.7 spec 7.3: the layer never rewrites the Location URL, and the server's query is
+        // the layer never rewrites the Location URL, and the server's query is
         // not the app's, so no value in it is looked up
         string finalQuery = Uri.UnescapeDataString(
             inner.Requests[1].RequestUri!.Query);

@@ -1,6 +1,3 @@
-// 3.7.1 acceptance tests: each test asserts one 3.7.1 requirement (SPECIFICATION / TESTING_REQUIREMENTS
-// on spec/okhttp-release-3.7.0). Names are Pnn_<gap id>_<requirement id>_<behavior>.
-// A Ctl test is a control that 3.5.5 already met.
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -12,13 +9,13 @@ using Xunit;
 namespace Approov.Tests;
 
 [Collection("ApproovService")]
-public class Requirements371Tests : IDisposable
+public class Release371Tests : IDisposable
 {
     private const string PinsListed =
         "{\"api.listed.com\":[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"],"
         + "\"api2.listed.com\":[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"],\"*\":[]}";
 
-    public Requirements371Tests()
+    public Release371Tests()
     {
         ApproovService.ResetPlatformStub();
         ApproovService.ResetForTesting();
@@ -147,10 +144,10 @@ public class Requirements371Tests : IDisposable
         }
     }
 
-    // ---------------- B: request outcomes and mutators ----------------
+    // ---------------- request outcomes and mutators ----------------
 
     [Fact]
-    public async Task P01_B6_T37_28_UnlistedHostNoNetworkIsDeliveredUntouched()
+    public async Task UnlistedHostNoNetworkIsDeliveredUntouched()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.NoNetwork);
@@ -161,7 +158,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P02_B6_T37_28_UnlistedHostRejectedIsDeliveredUntouched()
+    public async Task UnlistedHostRejectedIsDeliveredUntouched()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.Rejected);
@@ -171,7 +168,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P03_B6_SPEC2_4_EmptyPinsMapNoNetworkIsDeliveredUntouched()
+    public async Task EmptyPinsMapNoNetworkIsDeliveredUntouched()
     {
         Init("{}");
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.NoNetwork);
@@ -181,7 +178,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Ctl01_T37_28_ListedHostNoNetworkAbortsWithNothingSent()
+    public async Task ListedHostNoNetworkAbortsWithNothingSent()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.NoNetwork);
@@ -191,7 +188,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P05_B3_T37_01a_NoApproovServiceSendsEmptyTokenHeader()
+    public async Task NoApproovServiceSendsEmptyTokenHeader()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.NoApproovService);
@@ -202,7 +199,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P06_B4_T37_06_StatusFlagLetsNetworkFailureProceedWithStatus()
+    public async Task StatusFlagLetsNetworkFailureProceedWithStatus()
     {
         Init();
         ApproovService.SetUseApproovStatusIfNoToken(true);
@@ -213,7 +210,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P08_B1_T37_01a_NamedDecisionSetsExist()
+    public void NamedDecisionSetsExist()
     {
         Assert.True(AnyTypeHasPublicStatic("CLOSE_FAILURE"), "CLOSE_FAILURE missing");
         Assert.True(AnyTypeHasPublicStatic("ALWAYS_PROCEED"), "ALWAYS_PROCEED missing");
@@ -221,7 +218,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P09_B2_T37_04_SigningIsOffOutOfTheBox()
+    public async Task SigningIsOffOutOfTheBox()
     {
         Init();
         ApproovService.InstallSignatureResult = DerSignature();
@@ -232,7 +229,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P21_B9_SPEC5_7f_RequestBeforeInitializeGoesOutUnprocessed()
+    public async Task RequestBeforeInitializeGoesOutUnprocessed()
     {
         var (rec, _, err) = await Send(Get("https://api.listed.com/x"));
         Assert.Null(err);
@@ -241,7 +238,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P30_B12_T37_37_OneRequestOneMutator()
+    public async Task OneRequestOneMutator()
     {
         Init();
         ApproovService.SetServiceMutator(new Mutator { Mark = "A" });
@@ -261,7 +258,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P31_B13_T37_31_WebSocketUpgradeIsForwardedUntouched()
+    public async Task WebSocketUpgradeIsForwardedUntouched()
     {
         Init();
         var (rec, _, err) = await Send(Get("https://api.listed.com/ws",
@@ -272,7 +269,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P32_B10_SPEC1_1_ForceApplyPinsDoesNotAbortTheRequest()
+    public async Task ForceApplyPinsDoesNotAbortTheRequest()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.Success, "t1",
@@ -283,31 +280,31 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P33_B11_SPEC1_6_1_AppMutatorErrorReachesAppAsNetworkException()
+    public async Task AppMutatorErrorReachesAppAsNetworkException()
     {
         Init();
         ApproovService.SetServiceMutator(new Mutator
             { ThrowFromFetch = new InvalidOperationException("boom") });
         var (rec, _, err) = await Send(Get("https://api.listed.com/x"));
         Assert.Empty(rec.Requests);
-        // Per decision D2: HttpRequestException naming the hook, original as inner.
+        // HttpRequestException naming the hook, original as inner.
         var wrapped = Assert.IsType<HttpRequestException>(err);
         Assert.IsType<InvalidOperationException>(wrapped.InnerException);
         Assert.Contains("HandleInterceptorFetchTokenResult", wrapped.Message);
     }
 
     [Fact]
-    public void P34_B7_B8_SPEC4_3_StatusEnumCarriesEverySdkStatus()
+    public void StatusEnumCarriesEverySdkStatus()
     {
         foreach (var name in new[] { "BadUrl", "BadKey", "NotInitialized",
                      "NoNetworkPermission", "MissingLibDependency" })
             Assert.True(Enum.TryParse<ApproovTokenFetchStatus>(name, out _), name + " missing");
     }
 
-    // ---------------- C: secure strings ----------------
+    // ---------------- secure strings ----------------
 
     [Fact]
-    public async Task P13_C2_TR2_SecretsOnlyApiGetsItsSecureStrings()
+    public async Task SecretsOnlyApiGetsItsSecureStrings()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -319,7 +316,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P14_C1_T37_25_NoSecureStringOnProceedingFailure()
+    public async Task NoSecureStringOnProceedingFailure()
     {
         Init();
         ApproovService.SetUseApproovStatusIfNoToken(true);
@@ -332,7 +329,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P15_C3_T37_07_RejectedSecureStringIsWrittenAndDelivered()
+    public async Task RejectedSecureStringIsWrittenAndDelivered()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -344,7 +341,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P16_C3_T37_30_NetworkStatusWrittenAfterRequiredPrefix()
+    public async Task NetworkStatusWrittenAfterRequiredPrefix()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Auth", "Bearer ");
@@ -355,7 +352,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Ctl02_T37_30_UnknownKeyLeavesValueAsWritten()
+    public async Task UnknownKeyLeavesValueAsWritten()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -366,7 +363,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P18_C5_TR2_ValueThatCannotBeAKeyIsNotLookedUp()
+    public async Task ValueThatCannotBeAKeyIsNotLookedUp()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -378,7 +375,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P19_C6_SPEC1_4_UncarriableSecretKeepsPlaceholderAndDelivers()
+    public async Task UncarriableSecretKeepsPlaceholderAndDelivers()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -391,7 +388,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P20_C7_SPEC1_4_QuerySubstitutionKeepsRestOfUrl()
+    public async Task QuerySubstitutionKeepsRestOfUrl()
     {
         Init();
         ApproovService.AddSubstitutionQueryParam("key");
@@ -403,7 +400,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P20b_C7_SPEC1_4_PlusInSecretIsCarriedUnchanged()
+    public async Task PlusInSecretIsCarriedUnchanged()
     {
         Init();
         ApproovService.AddSubstitutionQueryParam("key");
@@ -414,7 +411,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P20c_C7_SPEC1_4_QueryKeyIsMatchedAsLiteralString()
+    public async Task QueryKeyIsMatchedAsLiteralString()
     {
         // The key is matched literally against the query the stack sends: no case folding, no
         // prefix or suffix match. (.NET Uri itself decodes an escaped unreserved character such
@@ -427,10 +424,10 @@ public class Requirements371Tests : IDisposable
         Assert.Equal("?KEY=api_key&keys=api_key&akey=api_key", rec.Requests[0].Uri.Query);
     }
 
-    // ---------------- D: pinning ----------------
+    // ---------------- pinning ----------------
 
     [Fact]
-    public void P22_D1_SPEC2_4_UnreadablePinsFallBackToOsTrust()
+    public void UnreadablePinsFallBackToOsTrust()
     {
         Init(null);
         using var cert = Certificate();
@@ -440,7 +437,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P23_D2_T37_22_WildcardKeyDoesNotPinASubdomain()
+    public void WildcardKeyDoesNotPinASubdomain()
     {
         Init("{\"*.listed.com\":[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"]}");
         using var cert = Certificate();
@@ -448,7 +445,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P24_D2_T37_22_KeyCaseAndTrailingDotAreNormalised()
+    public void KeyCaseAndTrailingDotAreNormalised()
     {
         Init("{\"API.Listed.COM.\":[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"]}");
         using var cert = Certificate();
@@ -457,7 +454,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P25_D3_T37_21_NoPinsAndNoManagedRootsWarnsOncePerHost()
+    public void NoPinsAndNoManagedRootsWarnsOncePerHost()
     {
         Init("{\"api.listed.com\":[]}");
         using var cert = Certificate();
@@ -467,23 +464,23 @@ public class Requirements371Tests : IDisposable
             l => l.StartsWith("[Warning]") && l.Contains("api.listed.com"));
     }
 
-    // ---------------- E: message signing ----------------
+    // ---------------- message signing ----------------
 
     [Fact]
-    public void P10_E1_T37_04_InstallAndAccountSigningCanBeSelected()
+    public void InstallAndAccountSigningCanBeSelected()
         => Assert.NotNull(typeof(ApproovDefaultMessageSigning.SignatureParametersFactory)
             .GetMethod("SetUseInstallAndAccountMessageSigning"));
 
     [Fact]
-    public void P11_E2_SPEC3_1_CombinedSignerExists()
+    public void CombinedSignerExists()
         => Assert.True(HasPublicStatic(typeof(ApproovDefaultMessageSigning), "Combined"));
 
     [Fact]
-    public void P12_E4_T37_32_ServerAdjustedTimeIsPublic()
+    public void ServerAdjustedTimeIsPublic()
         => Assert.True(HasPublicStatic(typeof(ApproovService), "GetServerAdjustedCurrentTimeMS"));
 
     [Fact]
-    public void P35_E6_T37_39_TargetUriHasNoFragment()
+    public void TargetUriHasNoFragment()
     {
         var request = Get("https://h.example/p%2Fx?q=a%20b#f");
         var provider = new ApproovHttpMessageComponentProvider(request);
@@ -491,7 +488,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P36_E5_T37_40_UnsignedRequestLoggedAsErrorOnce()
+    public async Task UnsignedRequestLoggedAsErrorOnce()
     {
         Init();
         InstallSigner();
@@ -504,7 +501,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Ctl03_SPEC3_3_InstalledSignerEmitsByteSequence()
+    public async Task InstalledSignerEmitsByteSequence()
     {
         Init();
         InstallSigner();
@@ -514,10 +511,10 @@ public class Requirements371Tests : IDisposable
         Assert.Matches(new Regex("^install=:[A-Za-z0-9+/=]+:$"), rec.Requests[0].Headers["Signature"]);
     }
 
-    // ---------------- F: redirects and resends ----------------
+    // ---------------- redirects and resends ----------------
 
     [Fact]
-    public async Task P26_F1_T37_13a_RedirectTargetUrlIsNeverRewritten()
+    public async Task RedirectTargetUrlIsNeverRewritten()
     {
         Init();
         ApproovService.AddSubstitutionQueryParam("api_key");
@@ -534,7 +531,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P27_F2_T37_13_CrossOriginProtectedTargetGetsFreshSecret()
+    public async Task CrossOriginProtectedTargetGetsFreshSecret()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -552,7 +549,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P28_F2_T37_13_SameOriginRedirectIsProtectedAfresh()
+    public async Task SameOriginRedirectIsProtectedAfresh()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -568,7 +565,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P29_F5_T37_38_ResentRequestIsNotLookedUpByItsSecret()
+    public async Task ResentRequestIsNotLookedUpByItsSecret()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -581,10 +578,10 @@ public class Requirements371Tests : IDisposable
         Assert.Equal("stub-secret", recorder.Requests[1].Headers["X-Api-Key"]);
     }
 
-    // ---------------- G, H: common interface and logging ----------------
+    // ---------------- common interface and logging ----------------
 
     [Fact]
-    public async Task P37_G3_T37_09_TokenFailuresAreNotCached()
+    public async Task TokenFailuresAreNotCached()
     {
         Init();
         ApproovService.FetchResults.Enqueue(Token(ApproovTokenFetchStatus.NoNetwork));
@@ -597,11 +594,11 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P37b_G3_SPEC5_4_FailureCacheApiIsRemoved()
+    public void FailureCacheApiIsRemoved()
         => Assert.False(HasPublicStatic(typeof(ApproovService), "SetFailureCacheTTL"));
 
     [Fact]
-    public void P38_G4_SPEC5_3_LastArcComesFromDirectFetchToo()
+    public void LastArcComesFromDirectFetchToo()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.Rejected, arc: "arc-1");
@@ -610,7 +607,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P39_G4_SPEC5_7b_InitializeClearsLastArc()
+    public async Task InitializeClearsLastArc()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.Rejected, arc: "arc-2");
@@ -621,7 +618,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P40_G5_SPEC1_8_PrecheckIsDeprecatedAndFetchesNothing()
+    public void PrecheckIsDeprecatedAndFetchesNothing()
     {
         Init();
         ApproovService.NextSecureStringResult = Secret(ApproovTokenFetchStatus.Rejected);
@@ -631,7 +628,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P41_G6_T37_34_InvalidExclusionPatternDoesNotThrow()
+    public void InvalidExclusionPatternDoesNotThrow()
     {
         Init();
         ApproovService.AddExclusionURLRegex("good", "^https://excluded\\.example\\.com/");
@@ -642,7 +639,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P42_G1_SPEC5_1_CommonHeaderMethodsArePublic()
+    public void CommonHeaderMethodsArePublic()
     {
         foreach (var name in new[] { "SetTokenHeader", "GetTokenHeader", "GetTokenPrefix",
                      "SetTraceIDHeader", "GetTraceIDHeader", "GetUseApproovStatusIfNoToken" })
@@ -650,7 +647,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void P43_G2_TR7_CommonLifecycleAndSigningMethodsArePublic()
+    public void CommonLifecycleAndSigningMethodsArePublic()
     {
         foreach (var name in new[] { "IsApproovServiceEnabled", "IsApproovProtectionEnabled",
                      "SetInstallAttributes", "GetMessageSignature" })
@@ -658,7 +655,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P44_G7_TokenFetchErrorOmitsQuery()
+    public async Task TokenFetchErrorOmitsQuery()
     {
         Init();
         ApproovService.NextFetchResult = Token(ApproovTokenFetchStatus.Rejected);
@@ -668,7 +665,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task P45_H1_T37_29_SecureStringNonDeliveryLoggedAtDebug()
+    public async Task SecureStringNonDeliveryLoggedAtDebug()
     {
         Init();
         ApproovService.SetLoggingLevel(ApproovLogLevel.Debug);
@@ -679,10 +676,10 @@ public class Requirements371Tests : IDisposable
             l => l.StartsWith("[Debug]") && l.Contains("X-Api-Key") && l.Contains("NO_NETWORK"));
     }
 
-    // ---------------- controls that 3.5.5 already meets ----------------
+    // ---------------- behavior that did not change from 3.5.5 ----------------
 
     [Fact]
-    public async Task Ctl04_TR2_UnknownUrlIsUntouched()
+    public async Task UnknownUrlIsUntouched()
     {
         Init();
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -695,7 +692,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Ctl05_SPEC6_4_LayerReplacesAppTokenHeader()
+    public async Task LayerReplacesAppTokenHeader()
     {
         Init();
         var (rec, _, err) = await Send(Get("https://api.listed.com/x", ("Approov-Token", "app-value")));
@@ -704,7 +701,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Ctl06_TR2_ExcludedUrlGetsNoToken()
+    public async Task ExcludedUrlGetsNoToken()
     {
         Init();
         ApproovService.AddExclusionURLRegex("^https://api\\.listed\\.com/health");
@@ -714,7 +711,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Ctl07_TR1_BypassModeSendsNothing()
+    public async Task BypassModeSendsNothing()
     {
         ApproovService.Initialize("");
         var (rec, _, err) = await Send(Get("https://api.listed.com/x"));
@@ -723,7 +720,7 @@ public class Requirements371Tests : IDisposable
         Assert.Equal(0, ApproovService.FetchCallCount);
     }
 
-    // ---------------- A4: per-status tables (TESTING_REQUIREMENTS section 3, T37-27) ----------------
+    // ---------------- per-status tables ----------------
 
     public static IEnumerable<object[]> TokenTableRows()
     {
@@ -738,7 +735,7 @@ public class Requirements371Tests : IDisposable
     // the secure string fetch returning SUCCESS. Each row asserts abort or delivery on the wire.
     [Theory]
     [MemberData(nameof(TokenTableRows))]
-    public async Task A4a_T37_27_TokenStatusTable(ApproovTokenFetchStatus status,
+    public async Task TokenStatusTable(ApproovTokenFetchStatus status,
         bool alwaysProceed, bool statusIfNoToken, bool listed)
     {
         Init();
@@ -781,9 +778,7 @@ public class Requirements371Tests : IDisposable
         Assert.Null(err);
         var wire = Assert.Single(rec.Requests);
         string query = Uri.UnescapeDataString(wire.Uri.Query);
-        // spec 2.3, 1.5: a BAD_URL request that proceeds gets no Approov change at all
-        // (okhttp release/3.7.1 ApproovService.java:1852). The requirements table lists it
-        // with the other failure statuses, and the spec is the more specific rule.
+        // a BAD_URL request that proceeds gets no Approov change at all
         bool badUrl = status == ApproovTokenFetchStatus.BadUrl;
         bool tokenHeaders = success || (failure && listed && !badUrl);
         bool secrets = success || secretsOnly;
@@ -802,7 +797,7 @@ public class Requirements371Tests : IDisposable
             Assert.True(wire.Headers.ContainsKey("Approov-Token"));
             Assert.Equal(expectedToken, wire.Headers["Approov-Token"]);
             Assert.Equal("trace-1", wire.Headers["Approov-TraceID"]);
-            // spec 1.3, 3.4: a proceeding failure is signed over the token header as sent
+            // a proceeding failure is signed over the token header as sent
             Assert.True(wire.Headers.ContainsKey("Signature"));
             Assert.True(wire.Headers.ContainsKey("Signature-Input"));
         }
@@ -823,7 +818,7 @@ public class Requirements371Tests : IDisposable
     // status name after any prefix.
     [Theory]
     [MemberData(nameof(SecureStringTableRows))]
-    public async Task A4b_T37_27_SecureStringStatusTable(ApproovTokenFetchStatus status,
+    public async Task SecureStringStatusTable(ApproovTokenFetchStatus status,
         bool alwaysProceed, ApproovTokenFetchStatus tokenStatus)
     {
         Init();
@@ -858,10 +853,10 @@ public class Requirements371Tests : IDisposable
             Assert.False(wire.Headers.ContainsKey("Approov-Token"));
     }
 
-    // ---------------- A4: signing and transport rows the tables do not cover ----------------
+    // ---------------- signing and transport rows the tables do not cover ----------------
 
     [Fact]
-    public async Task A4c_SPEC3_2_BothSignaturesOnTheWire()
+    public async Task BothSignaturesOnTheWire()
     {
         Init();
         ApproovService.SetServiceMutator(
@@ -880,7 +875,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task A4d_SPEC3_2_OneSignatureMissing_SignsWithTheOther()
+    public async Task OneSignatureMissing_SignsWithTheOther()
     {
         Init();
         ApproovService.SetServiceMutator(
@@ -900,7 +895,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task A4e_SPEC3_8_SignatureTimesFollowTheServerAdjustedClock()
+    public async Task SignatureTimesFollowTheServerAdjustedClock()
     {
         Init();
         InstallSigner();
@@ -918,7 +913,7 @@ public class Requirements371Tests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A4f_SPEC1_5_HttpRequestToAListedHost_GetsNoSecretAndNoToken(bool alwaysProceed)
+    public async Task HttpRequestToAListedHost_GetsNoSecretAndNoToken(bool alwaysProceed)
     {
         // the SDK answers a cleartext URL with BAD_URL; the stub answers SUCCESS here, so the
         // layer's own https check is what keeps the secret off the wire
@@ -940,7 +935,7 @@ public class Requirements371Tests : IDisposable
             l => l.StartsWith("[Warning]") && l.Contains("not https"));
     }
 
-    // ---------------- A7 to A13 and the untested items of the audit ----------------
+    // ---------------- hook errors, initialization and redirects ----------------
 
     private sealed class FetchSecretInHook : ApproovServiceMutatorDefault
     {
@@ -954,11 +949,11 @@ public class Requirements371Tests : IDisposable
     [Theory]
     [InlineData("api.listed.com", ApproovTokenFetchStatus.Success)]
     [InlineData("other.example", ApproovTokenFetchStatus.NoNetwork)]
-    public async Task A7_SPEC1_6_1_AppHookRethrowOfADirectMethodError_IsTheHooksFailure(
+    public async Task AppHookRethrowOfADirectMethodError_IsTheHooksFailure(
         string host, ApproovTokenFetchStatus tokenStatus)
     {
-        // SPEC 1.6.1: an Approov error that an app hook rethrows from a direct method is the
-        // hook's failure. SPEC 1.3: on a host that is not listed, the app's own throw aborts.
+        // An Approov error that an app hook rethrows from a direct method is the
+        // hook's failure. On a host that is not listed, the app's own throw aborts.
         Init();
         ApproovService.SetServiceMutator(new FetchSecretInHook());
         ApproovService.FetchResults.Enqueue(Token(tokenStatus, "tok"));
@@ -973,7 +968,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void A7_SPEC1_8_DirectMethodOutsideAHook_KeepsItsApproovType()
+    public void DirectMethodOutsideAHook_KeepsItsApproovType()
     {
         Init();
         ApproovService.NextSecureStringResult = Secret(ApproovTokenFetchStatus.Rejected);
@@ -981,7 +976,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void A8_SPEC5_7b_SubstitutionAndExclusionGettersThrowBeforeInitialize()
+    public void SubstitutionAndExclusionGettersThrowBeforeInitialize()
     {
         Assert.Throws<InitializationFailureException>(() => ApproovService.GetSubstitutionHeaders());
         Assert.Throws<InitializationFailureException>(() => ApproovService.GetSubstitutionQueryParams());
@@ -989,7 +984,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void A9_SPEC5_7a_TheLayerDoesNotStoreTheAccountId()
+    public void TheLayerDoesNotStoreTheAccountId()
     {
         ApproovService.Initialize("account-id-value");
         foreach (var field in typeof(ApproovService).GetFields(
@@ -1001,7 +996,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void A10_FailedInitializeWritesAnErrorLine()
+    public void FailedInitializeWritesAnErrorLine()
     {
         ApproovService.NextInitShouldThrow = true;
         Assert.ThrowsAny<Exception>(() => ApproovService.Initialize("cfg"));
@@ -1011,7 +1006,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void A10_SetInstallAttributes_SdkErrorIsAnApproovExceptionWithTheCause()
+    public void SetInstallAttributes_SdkErrorIsAnApproovExceptionWithTheCause()
     {
         Init();
         var sdkError = new InvalidOperationException("sdk");
@@ -1021,7 +1016,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void A11_SPEC5_7b_EmptyInitializeInBypassModeResetsConfiguration()
+    public void EmptyInitializeInBypassModeResetsConfiguration()
     {
         ApproovService.Initialize("");
         ApproovService.AddSubstitutionHeader("X-Key", null);
@@ -1038,7 +1033,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task A12_SPEC7_3_CrossOriginRedirect_KeepsTheAppsHeadersAsTheStackDoes()
+    public async Task CrossOriginRedirect_KeepsTheAppsHeadersAsTheStackDoes()
     {
         // .NET 9 SocketsHttpHandler drops Authorization only on a cross-origin redirect, and
         // keeps Cookie and custom headers. The binding header then binds the target's token.
@@ -1063,7 +1058,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task A13_ContentLengthIsSignedWheneverTheBodyHasAKnownLength()
+    public async Task ContentLengthIsSignedWheneverTheBodyHasAKnownLength()
     {
         Init();
         InstallSigner();
@@ -1077,10 +1072,10 @@ public class Requirements371Tests : IDisposable
         Assert.Contains("\"content-length\"", Assert.Single(rec.Requests).Headers["Signature-Input"]);
     }
 
-    // ---------------- PR 13 review (Copilot) ----------------
+    // ---------------- chunked requests, combined decisions and pin reads ----------------
 
     [Fact]
-    public async Task R6_ChunkedRequest_DoesNotSignContentLength()
+    public async Task ChunkedRequest_DoesNotSignContentLength()
     {
         // SocketsHttpHandler sends no Content-Length on a chunked HTTP/1.1 request, even after
         // ContentLength is read, so a signature that covers it cannot verify.
@@ -1105,7 +1100,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task R5_CombinedDecisionsReturnNull_FailsTheRequestAsWithoutCombined()
+    public async Task CombinedDecisionsReturnNull_FailsTheRequestAsWithoutCombined()
     {
         Init();
         ApproovService.SetServiceMutator(ApproovDefaultMessageSigning.Combined(new NullProcessedRequest()));
@@ -1118,9 +1113,9 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task R2_SPEC2_4_PinsUnreadableAfterForceApply_RequestProceedsAndLogsTheHost()
+    public async Task PinsUnreadableAfterForceApply_RequestProceedsAndLogsTheHost()
     {
-        // spec 2.4: pins that cannot be read leave the connection on OS trust, and the token
+        // Pins that cannot be read leave the connection on OS trust, and the token
         // status and the mutator decide the request. The forced pin refresh is no exception.
         Init();
         ApproovService.PinsException = new InvalidOperationException("pins unavailable");
@@ -1135,7 +1130,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Tst_NullTokenPrefixIsNoPrefix()
+    public async Task NullTokenPrefixIsNoPrefix()
     {
         Init();
         ApproovService.SetTokenHeader("X-Token", null);
@@ -1146,7 +1141,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public async Task Tst_NullTraceHeaderSendsNoTraceId()
+    public async Task NullTraceHeaderSendsNoTraceId()
     {
         Init();
         ApproovService.SetTraceIDHeader(null);
@@ -1158,7 +1153,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void Tst_GetMessageSignatureWarnsOnce()
+    public void GetMessageSignatureWarnsOnce()
     {
         Init();
         ApproovService.AccountSignatureResult = "sig";
@@ -1171,7 +1166,7 @@ public class Requirements371Tests : IDisposable
     }
 
     [Fact]
-    public void Tst_SPEC5_7b_LoggingLevelSurvivesInitialize()
+    public void LoggingLevelSurvivesInitialize()
     {
         ApproovService.SetLoggingLevel(ApproovLogLevel.Error);
         ApproovService.Initialize("cfg");

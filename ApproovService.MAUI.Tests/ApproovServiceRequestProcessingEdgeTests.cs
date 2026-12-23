@@ -120,7 +120,7 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
     [Fact]
     public void UpdateRequest_SecretsOnlyApi_SubstitutesSecureStringsWithoutApproovHeaders()
     {
-        // 3.7 spec 1.5: UNPROTECTED_URL is a secrets-only API (-noApproovToken). It receives
+        // UNPROTECTED_URL is a secrets-only API (-noApproovToken). It receives
         // its secure strings and no token or trace header; the app's own headers stay.
         ApproovService.Initialize("dummy-config");
         ApproovService.AddSubstitutionHeader("X-Api-Key", null);
@@ -273,7 +273,7 @@ public class ApproovServiceRequestProcessingEdgeTests : IDisposable
 
         var response = ApproovService.UpdateRequestWithApproov(req);
 
-        // 3.7 spec 1.6.1 (decision D2): an exception from the app's own hook fails the request
+        // an exception from the app's own hook fails the request
         // with the platform network exception, naming the hook, with the original as inner
         Assert.Equal(ApproovFetchDecision.ShouldFail, response.Decision);
         var error = Assert.IsType<HttpRequestException>(response.Error);

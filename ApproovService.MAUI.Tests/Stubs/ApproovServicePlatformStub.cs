@@ -139,7 +139,7 @@ public static partial class ApproovService
     }
 
     // Makes hosts Approov API domains (keys of the SDK pin set) with no pins of their own.
-    // A token fetch failure is decided by the mutator only for a listed host (spec 1.3).
+    // A token fetch failure is decided by the mutator only for a listed host.
     internal static void ListHosts(params string[] hosts)
         => PinsJson = "{" + string.Join(",", hosts.Select(h => $"\"{h}\":[]")) + "}";
 

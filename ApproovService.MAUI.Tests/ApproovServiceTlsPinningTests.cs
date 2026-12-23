@@ -44,7 +44,7 @@ public class ApproovServiceTlsPinningTests : IDisposable
     [Fact]
     public void VerifyPinning_Initialized_UnreadablePins_UsesOsTrustAndLogsError()
     {
-        // 3.7 spec 2.4: pins that cannot be read leave the connection on OS trust, which
+        // pins that cannot be read leave the connection on OS trust, which
         // already validated the chain, with an error log that names the host
         ApproovService.Initialize("dummy-config");
         var cert = CreateSelfSignedCert();
@@ -90,7 +90,7 @@ public class ApproovServiceTlsPinningTests : IDisposable
     [InlineData("**.example.com", "https://deep.api.example.com")]
     public void VerifyPinning_WildcardKeys_AreNotPatterns(string key, string url)
     {
-        // 3.7 spec 2.6: the pin set is looked up by exact host; a key is never a pattern.
+        // The pin set is looked up by exact host; a key is never a pattern.
         // The 3.5.x wildcard matching is removed.
         ApproovService.Initialize("dummy-config");
         var cert = CreateSelfSignedCert();
@@ -294,9 +294,7 @@ public class ApproovServiceTlsPinningTests : IDisposable
             req, leaf, emptyChain, SslPolicyErrors.None));
     }
 
-    // A pin must match a certificate on the signed path from the leaf. Certificates the peer
-    // sent that are not on that path (ChainPolicy.ExtraStore) prove nothing about the leaf: an
-    // attacker with an OS-trusted certificate can append the real server's certificate.
+    // A pin matches only a certificate on the validated path from the server certificate.
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

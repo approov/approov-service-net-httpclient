@@ -108,7 +108,7 @@ public static partial class ApproovService
     }
 
     // `adb shell setprop log.tag.ApproovService DEBUG` raises the level to debug without a
-    // rebuild (3.7 spec 5.6)
+    // rebuild
     private static partial bool PlatformIsDebugLoggingForced()
     {
         try { return Android.Util.Log.IsLoggable(LogTag, Android.Util.LogPriority.Debug); }

@@ -25,7 +25,7 @@ public class ApproovServiceSdkTests : IDisposable
     [InlineData("dummy-config")]
     public void Precheck_IsDeprecated_MakesNoFetchAndWarnsOnce(string? config)
     {
-        // 3.7 spec 5.1: Precheck makes no Approov fetch in any state, logs one deprecation
+        // Precheck makes no Approov fetch in any state, logs one deprecation
         // warning per process and returns without an exception.
         if (config != null) ApproovService.Initialize(config);
         ApproovService.Precheck();

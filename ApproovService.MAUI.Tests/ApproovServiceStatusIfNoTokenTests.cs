@@ -35,7 +35,7 @@ public class ApproovServiceStatusIfNoTokenTests : IDisposable
     [Fact]
     public void UseApproovStatusIfNoToken_Enabled_NetworkFailureProceedsWithStatus()
     {
-        // 3.7 spec 4.2: with the flag on, CLOSE_FAILURE lets a network failure proceed with
+        // With the flag on, CLOSE_FAILURE lets a network failure proceed with
         // the status in the token header instead of aborting, as in 3.5.8.
         ApproovService.Initialize("dummy-config");
         ApproovService.ListHosts("example.com");

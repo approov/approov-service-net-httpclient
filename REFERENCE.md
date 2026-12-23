@@ -1,6 +1,6 @@
 # ApproovService API Reference
 
-This reference describes version 3.7.1 of the Approov Package for .NET MAUI HttpClient. It lists every public type and member. The package follows the Approov 3.7 service layer specification, the same as `approov-service-okhttp` 3.7.1. The names below are the C# names. [ADVANCED.md](ADVANCED.md) explains the behavior in more detail.
+This reference describes version 3.7.1 of the Approov Package for .NET MAUI HttpClient. It lists every public type and member. The section [Platform limits](#platform-limits) lists the differences from `approov-service-okhttp` 3.7.1. The names below are the C# names. [ADVANCED.md](ADVANCED.md) explains the behavior in more detail.
 
 The types are in three namespaces:
 

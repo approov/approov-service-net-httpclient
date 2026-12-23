@@ -22,7 +22,7 @@ public class ApproovServiceUpdateRequestTests : IDisposable
     [Fact]
     public void UpdateRequest_NotInitialized_ReturnsIgnoreDecision()
     {
-        // 3.7 spec 5.7(f): a request before any Initialize goes out without Approov processing
+        // a request before any Initialize goes out without Approov processing
         var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
         var response = ApproovService.UpdateRequestWithApproov(req);
         Assert.Equal(ApproovFetchDecision.ShouldIgnore, response.Decision);

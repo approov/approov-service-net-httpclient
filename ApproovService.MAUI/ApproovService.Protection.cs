@@ -18,7 +18,7 @@ internal sealed class ApproovProtectionRecord
     // header names added by the processed request hook, message signing included
     public readonly List<string> AddedHeaders = new();
     // substituted headers: the values the app wrote and a digest of the value the layer
-    // installed. The layer keeps no copy of a secret (spec 7.3).
+    // installed. The layer keeps no copy of a secret.
     public readonly List<(string Name, string[] Original, string InstalledDigest)> Headers = new();
     // the app's URL, and a digest of the URL after query substitution, or null if the query
     // is unchanged
@@ -222,7 +222,7 @@ public static partial class ApproovService
     /// the processed request hook added, and each substituted header that still holds the value
     /// the layer installed. The URL is restored only if it is still the one the protection was
     /// applied to. A value the app changed in between is kept. Returns true if the URL was
-    /// restored, so that its query is the app's again and is substituted afresh (spec 7.3).
+    /// restored, so that its query is the app's again and is substituted afresh.
     /// </summary>
     internal static bool StripProtection(HttpRequestMessage request)
     {
@@ -236,7 +236,7 @@ public static partial class ApproovService
         {
             if (!TryGetRequestHeader(request, name, out var current)) continue;
             // Compare field by field: a handler that runs after the layer can append a field,
-            // and the value the layer installed must still go (requirements 94(2)). The
+            // and the value the layer installed must still go. The
             // installed field is replaced by the app's original fields, and every other field
             // is kept. A header the app changed as a whole is kept and substituted afresh.
             int installedAt = Array.FindIndex(current,

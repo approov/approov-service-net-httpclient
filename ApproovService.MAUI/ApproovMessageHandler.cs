@@ -175,7 +175,7 @@ public class ApproovMessageHandler : DelegatingHandler
         bool sameOrigin = previous.RequestUri != null
             && IsSameOrigin(previous.RequestUri, redirectUri);
 
-        // The target URL is left exactly as the server sent it (spec 7.3): the layer never
+        // The target URL is left exactly as the server sent it: the layer never
         // rewrites it, and its query is the server's, so no value in it is looked up.
         var redirected = new HttpRequestMessage(method, redirectUri)
         {
@@ -211,9 +211,8 @@ public class ApproovMessageHandler : DelegatingHandler
         {
             // The layer follows redirects in place of the framework, so it drops what the
             // framework drops: .NET 9 SocketsHttpHandler drops Authorization on a cross-origin
-            // redirect and keeps Cookie and the app's other headers. Spec 7.3 leaves the app's
-            // headers to the network stack, so the binding header stays and binds the
-            // target's token. The app's secure string placeholders stay, and are substituted
+            // redirect and keeps Cookie and the app's other headers. The binding
+            // header stays too, and binds the target's token. The app's secure string placeholders stay, and are substituted
             // only if the target is a protected channel.
             strippedHeaders.Add("Authorization");
             strippedHeaders.Add("Proxy-Authorization");

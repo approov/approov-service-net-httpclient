@@ -62,7 +62,7 @@ public class ApproovServiceInitTests : IDisposable
     [Fact]
     public void Initialize_DefaultsToTraceHeaderAndDefaultMutator()
     {
-        // 3.7 spec 3.1 (decision D1): message signing is off until the app installs a signer
+        // message signing is off until the app installs a signer
         ApproovService.Initialize("dummy-config");
 
         Assert.Equal("Approov-TraceID", ApproovService.GetTraceIDHeader());

@@ -46,8 +46,7 @@ public static partial class ApproovService
 
     // The pin generation goes up when the pin set read from the SDK changes, and at each
     // initialization that is not ignored. A transport the layer owns is replaced when the
-    // generation changes, so that no request uses a connection checked against old pins
-    // (spec 2.4, requirements section 4 "Dynamic Pinning Updates").
+    // generation changes, so that no request uses a connection checked against old pins.
     private static readonly object _pinGenerationLock = new();
     private static string? _pinsDigest;
     private static volatile bool _pinsHaveEntries;
@@ -98,7 +97,7 @@ public static partial class ApproovService
 
     // Resets configuration that belongs to the request service layer, including any custom
     // service mutator and so message signing. Every successful initialization is a boundary:
-    // an app configures the layer after Initialize (spec 5.7(b) and (h)).
+    // an app configures the layer after Initialize.
     private static void ResetRuntimeConfiguration()
     {
         if (_bindingHeader != null)
@@ -127,7 +126,7 @@ public static partial class ApproovService
         {
             if (string.IsNullOrEmpty(config))
             {
-                // spec 5.7(b), (c): an empty account ID is ignored only after protection is
+                // An empty account ID is ignored only after protection is
                 // enabled. In bypass mode it is a new initialization and resets configuration.
                 if (_sdkInitialized && !_isBypassMode)
                 {
@@ -144,7 +143,7 @@ public static partial class ApproovService
             }
 
             // Non-empty configs are always forwarded to the platform SDK. A throw propagates
-            // before any service-layer state is modified (spec 5.7(a), (b)).
+            // before any service-layer state is modified.
             bool newlyInitialized;
             try
             {
@@ -240,7 +239,7 @@ public static partial class ApproovService
             PlatformLog(level, message);
     }
 
-    // ---- pin generation (spec 2.4) ----
+    // ---- pin generation ----
 
     /// <summary>The current pin generation. See <see cref="NotePins"/>.</summary>
     internal static long PinGeneration => Interlocked.Read(ref _pinGeneration);
@@ -296,7 +295,7 @@ public static partial class ApproovService
         }
     }
 
-    // ---- header configuration (spec 5.1) ----
+    // ---- header configuration ----
 
     /// <summary>Sets the header for the Approov token and an optional prefix.</summary>
     public static void SetTokenHeader(string header, string? prefix = "")
@@ -418,7 +417,7 @@ public static partial class ApproovService
 
     public static Dictionary<string, Regex> GetExclusionURLRegexs()
     {
-        EnsureInitialized(); // spec 5.7(b): the getters throw before any Initialize
+        EnsureInitialized(); // the getters throw before any Initialize
         lock (_stateLock) { return new Dictionary<string, Regex>(_exclusionURLRegexs); }
     }
 
@@ -476,7 +475,7 @@ public static partial class ApproovService
 
     public static Dictionary<string, string> GetSubstitutionHeaders()
     {
-        EnsureInitialized(); // spec 5.7(b): the getters throw before any Initialize
+        EnsureInitialized(); // the getters throw before any Initialize
         lock (_stateLock) { return new Dictionary<string, string>(_substitutionHeaders); }
     }
 
@@ -496,7 +495,7 @@ public static partial class ApproovService
 
     public static HashSet<string> GetSubstitutionQueryParams()
     {
-        EnsureInitialized(); // spec 5.7(b): the getters throw before any Initialize
+        EnsureInitialized(); // the getters throw before any Initialize
         lock (_stateLock) { return new HashSet<string>(_substitutionQueryParams); }
     }
 
@@ -571,8 +570,8 @@ public static partial class ApproovService
     }
 
     // The decision of a direct method goes to the app as an ordinary Approov exception. If an
-    // app hook rethrows it, the request path reports it as that hook's failure (spec 1.6.1),
-    // and on a host that is not listed it aborts the request (spec 1.3), so the standard
+    // app hook rethrows it, the request path reports it as that hook's failure,
+    // and on a host that is not listed it aborts the request, so the standard
     // decision mark is removed here.
     private static void DirectDecision(Action decide)
     {
@@ -767,7 +766,7 @@ public static partial class ApproovService
             request.Options.Set(MutatorOption, mutator);
         }
         // the query of a redirect target is the server's, unless the target is the URL the
-        // protection was applied to: then it was restored to the app's URL (spec 7.3)
+        // protection was applied to: then it was restored to the app's URL
         bool appQuery = appUrlRestored
             || !(request.Options.TryGetValue(ServerQueryOption, out bool serverQuery) && serverQuery);
 
@@ -833,7 +832,7 @@ public static partial class ApproovService
             // pins apply to the next handshake. Reading them here also clears the SDK force
             // flag, and a changed pin set retires the connections checked against the old
             // one (okhttp rebuildPins).
-            // spec 2.4: pins that cannot be read leave the connection on OS trust, and the
+            // Pins that cannot be read leave the connection on OS trust, and the
             // token status and the mutator decide the request, so this read never aborts it.
             try { NotePins(PlatformGetPinsJSON("public-key-sha256")); }
             catch (Exception e)
@@ -845,7 +844,7 @@ public static partial class ApproovService
         }
         else if (!_pinsHaveEntries)
         {
-            // spec 2.4: the 3.7.0 SDK holds no pins until the first token fetch, and it does
+            // The 3.7.0 SDK holds no pins until the first token fetch, and it does
             // not always flag their arrival. Until pins are known, read them at each request,
             // so that a connection made on OS trust alone is retired once pins arrive.
             try { NotePins(PlatformGetPinsJSON("public-key-sha256")); }
@@ -1213,11 +1212,9 @@ public static partial class ApproovService
     /// <summary>
     /// Returns the certificates a pin may match: the leaf and the issuers above it, where each
     /// issuer is a certificate the platform or the peer supplied whose name matches and whose
-    /// key verifies the signature of the certificate below. A certificate the peer sent that is
-    /// not on that path is never a candidate: an attacker with a certificate the OS trusts can
-    /// append the real server's certificate, and a pin match on it proves nothing about the
-    /// leaf. ChainElements and ExtraStore are both searched, because some Android callbacks
-    /// pass the peer intermediates only in ExtraStore.
+    /// key verifies the signature of the certificate below. A certificate that is not on that
+    /// path is never a candidate. ChainElements and ExtraStore are both searched, because some
+    /// Android callbacks pass the peer intermediates only in ExtraStore.
     /// </summary>
     private static List<X509Certificate2> CollectChainCertificates(
         X509Certificate2 serverCert, X509Chain chain)
@@ -1351,9 +1348,8 @@ public static partial class ApproovService
 
         // The service mutator is deliberately NOT consulted here. This method's return value
         // is the TLS trust decision itself, so honouring a "skip pinning" answer would mean
-        // accepting the certificate outright. This is a decision of this layer: spec 6.1 says
-        // iOS asks the hook, and spec 6.5 lists only gRPC, Cronet and approov-service-urlsession
-        // as stacks that do not. The hook can only remove pinning, so not asking it is stricter.
+        // accepting the certificate outright. This is a decision of this layer. The
+        // hook can only remove pinning, so not asking it is stricter.
 
         // IdnHost, not Host: for an internationalized domain Host yields the Unicode form
         // while Approov pin sets, the token fetch URL and the same-origin check all use
@@ -1372,7 +1368,7 @@ public static partial class ApproovService
         // path rejects this condition before reaching here.
         if (string.IsNullOrEmpty(host)) return false;
 
-        // Pins that cannot be read leave the connection on OS trust (spec 2.4): the chain
+        // Pins that cannot be read leave the connection on OS trust: the chain
         // already passed the platform's certificate validation.
         string? pinsJson;
         try { pinsJson = PlatformGetPinsJSON("public-key-sha256"); NotePins(pinsJson); }
@@ -1396,7 +1392,7 @@ public static partial class ApproovService
             var root = pinsDoc.RootElement;
             if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
                 throw new System.Text.Json.JsonException("the pin set is not an object");
-            // Host not a key of the pin set: this host is not pinned (exact lookup, spec 2.6).
+            // Host not a key of the pin set: this host is not pinned (exact lookup).
             if (!TryGetPinsForHost(root, host, out var pinArray)) return true;
             pins = ReadPins(pinArray);
             // A listed host with no pins of its own uses the managed trust roots under "*".
@@ -1445,7 +1441,7 @@ public static partial class ApproovService
     }
 
     // Exact lookup, without regard to case and ignoring one trailing dot on both sides. Keys
-    // are never patterns, and "*" is never a host (spec 2.6).
+    // are never patterns, and "*" is never a host.
     private static bool TryGetPinsForHost(System.Text.Json.JsonElement root,
         string host, out System.Text.Json.JsonElement pins)
     {

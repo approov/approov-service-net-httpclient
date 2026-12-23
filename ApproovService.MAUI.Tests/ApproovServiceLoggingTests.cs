@@ -44,7 +44,7 @@ public class ApproovServiceLoggingTests : IDisposable
     {
         ApproovService.SetLoggingLevel(ApproovLogLevel.Error);
         ApproovService.Initialize("test-config");
-        // signing is off until installed (3.7 spec 3.1); install it so the request takes the
+        // signing is off until installed; install it so the request takes the
         // signer's fail-open path
         ApproovService.SetServiceMutator(Approov.Util.Sig.ApproovDefaultMessageSigning.Combined());
         Assert.DoesNotContain(ApproovService.LogLines,

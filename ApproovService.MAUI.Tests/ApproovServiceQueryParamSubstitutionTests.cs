@@ -73,7 +73,7 @@ public class ApproovServiceQueryParamSubstitutionTests : IDisposable
 
         var response = ApproovService.UpdateRequestWithApproov(req);
 
-        // 3.7 spec 1.4: a failed secure string fetch writes the status name in its place
+        // a failed secure string fetch writes the status name in its place
         Assert.Equal(ApproovFetchDecision.ShouldProceed, response.Decision);
         Assert.Contains("api_key=NO_NETWORK", response.Request!.RequestUri!.Query);
     }

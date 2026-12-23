@@ -2,7 +2,7 @@
 
 ## From 3.5.x to 3.7.1
 
-Version 3.7.1 follows the Approov 3.7 service layer specification. Do these steps:
+Do these steps:
 
 1. Use Approov SDK 3.7.0 or later. The package calls `getServerAdjustedCurrentTimeMS` and
    `setInstallAttrsInToken`.

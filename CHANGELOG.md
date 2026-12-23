@@ -2,8 +2,8 @@
 
 ## [3.7.1] - 2026-12-15
 
-This release follows the Approov 3.7 service-layer specification, the same as
-`approov-service-okhttp` 3.7.1. It needs Approov SDK 3.7.0. See MIGRATION.md.
+This release aligns the package with `approov-service-okhttp` 3.7.1. It needs Approov SDK 3.7.0.
+See MIGRATION.md.
 
 ### Added
 - `IApproovServiceMutator.CLOSE_FAILURE`, `ALWAYS_PROCEED` and `DEFAULT`, and the class
@@ -110,8 +110,8 @@ This release follows the Approov 3.7 service-layer specification, the same as
   failed the same way. The error is now logged.
 - **A redirect to the same URL sends the secure string again.** After a redirect whose target
   is the URL the layer substituted, the next request sent the query placeholder (the key
-  name) in place of the secret. The layer now restores the app's URL and substitutes again,
-  as SPEC 7.3 says. A secret the server echoed into a different URL is still left as the
+  name) in place of the secret. The layer now restores the app's URL and substitutes again.
+  A secret the server echoed into a different URL is still left as the
   server sent it.
 - **Token fetches no longer fail on an iOS device.** .NET 9 builds every iOS device app with the
   `managed-static` registrar. The linker copied `Approov.iOS.Binding` without changes, so the

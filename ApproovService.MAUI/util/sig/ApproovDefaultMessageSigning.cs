@@ -345,7 +345,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
         // APPROOV_TESTING is defined, which the test project does and no shipped build does.
         internal Func<long> NowSeconds { get; set; } = () => Approov.ApproovService.SignatureTimeMillis() / 1000;
 #else
-        // The created and expires times follow the Approov servers' clock (spec 3.8).
+        // The created and expires times follow the Approov servers' clock.
         private static long NowSeconds() => Approov.ApproovService.SignatureTimeMillis() / 1000;
 #endif
 

@@ -156,7 +156,7 @@ public class ApproovServiceInitializationEdgeCaseTests : IDisposable
 
         Assert.False(ApproovService.IsInitialized());
         Assert.False(ApproovService.IsApproovEnabled());
-        // spec 5.7(b): a failed initialize changes nothing, so the layer is still not
+        // a failed initialize changes nothing, so the layer is still not
         // initialized and the getters still throw
         Assert.Throws<InitializationFailureException>(() => ApproovService.GetSubstitutionHeaders());
         Assert.Throws<InitializationFailureException>(() => ApproovService.GetExclusionURLRegexs());
