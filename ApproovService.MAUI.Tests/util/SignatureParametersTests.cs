@@ -51,4 +51,30 @@ public class SignatureParametersTests
         Assert.Equal("new", sp.GetParameterValue("alg"));
         Assert.Single(sp.GetParameters());
     }
+
+    [Fact]
+    public void AddComponentIdentifier_AlreadyCovered_IsNotAddedAgain()
+    {
+        // RFC 9421 section 2: a component identifier occurs only once in the covered
+        // components, and the order of its parameters makes no difference.
+        var sp = new SignatureParameters();
+        sp.AddComponentIdentifier(new StringItem("authorization"));
+        sp.AddComponentIdentifier(new StringItem("authorization"));
+        sp.AddComponentIdentifier(new StringItem("x-a", new[] { ("key", "k"), ("tr", "t") }));
+        sp.AddComponentIdentifier(new StringItem("x-a", new[] { ("tr", "t"), ("key", "k") }));
+
+        Assert.Equal(new[] { "authorization", "x-a" },
+            sp.ToComponentValue().Select(item => item.Value));
+    }
+
+    [Fact]
+    public void AddComponentIdentifier_SameNameWithOtherParameters_IsAdded()
+    {
+        var sp = new SignatureParameters();
+        sp.AddComponentIdentifier(new StringItem("@query-param", new[] { ("name", "a") }));
+        sp.AddComponentIdentifier(new StringItem("@query-param", new[] { ("name", "b") }));
+        sp.AddComponentIdentifier(new StringItem("@query-param"));
+
+        Assert.Equal(3, sp.ToComponentValue().Count);
+    }
 }

@@ -7,7 +7,21 @@ public class SignatureParameters
     private readonly List<StringItem> _componentIdentifiers = new();
     private readonly List<(string Key, object Value)> _parameters = new();
 
-    public void AddComponentIdentifier(StringItem item) => _componentIdentifiers.Add(item);
+    /// <summary>
+    /// Covers a component. A component that is already covered with the same parameters is not
+    /// added again: RFC 9421 section 2 allows each component identifier only once.
+    /// </summary>
+    public void AddComponentIdentifier(StringItem item)
+    {
+        if (!_componentIdentifiers.Exists(covered => IsSameComponent(covered, item)))
+            _componentIdentifiers.Add(item);
+    }
+
+    // The order of the parameters makes no difference (RFC 9421 section 2).
+    private static bool IsSameComponent(StringItem first, StringItem second)
+        => first.Value == second.Value
+            && first.Parameters.Count == second.Parameters.Count
+            && first.Parameters.All(parameter => second.Parameters.Contains(parameter));
 
     public void AddParameter(string key, object value)
     {
