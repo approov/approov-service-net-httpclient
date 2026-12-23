@@ -1224,7 +1224,20 @@ public static partial class ApproovService
             AddCertificateIfMissing(candidates, element.Certificate);
         foreach (var certificate in chain.ChainPolicy.ExtraStore)
             AddCertificateIfMissing(candidates, certificate);
+        return CollectIssuerPath(serverCert, candidates);
+    }
 
+    /// <summary>
+    /// Checks the pins of a host against the certificates of a server, leaf first, that the
+    /// platform validated. Only the leaf and its issuers can match a pin.
+    /// </summary>
+    internal static bool VerifyValidatedChain(string host, IReadOnlyList<X509Certificate2> certificates)
+        => certificates.Count > 0
+            && VerifyPinsForHost(host, CollectIssuerPath(certificates[0], certificates));
+
+    private static List<X509Certificate2> CollectIssuerPath(
+        X509Certificate2 serverCert, IReadOnlyList<X509Certificate2> candidates)
+    {
         var path = new List<X509Certificate2> { serverCert };
         X509Certificate2 current = serverCert;
         while (path.Count < MaxPinPathLength && !IsSelfSigned(current))

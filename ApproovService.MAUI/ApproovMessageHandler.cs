@@ -345,6 +345,12 @@ public class ApproovMessageHandler : DelegatingHandler
                     if (_cookies == null) _cookies = h.CookieContainer;
                     else h.CookieContainer = _cookies;
                     break;
+#if ANDROID
+                case Xamarin.Android.Net.AndroidMessageHandler h when h.UseCookies:
+                    if (_cookies == null) _cookies = h.CookieContainer;
+                    else h.CookieContainer = _cookies;
+                    break;
+#endif
             }
             return handler;
         }
@@ -373,6 +379,11 @@ public class ApproovMessageHandler : DelegatingHandler
 #if IOS
         return ApproovIosHttpMessageHandler.Create();
 #else
+#if ANDROID
+        // HttpClientHandler is SocketsHttpHandler if the app turned the native handler off.
+        if (WireFormats.OwnTransport == WireFormat.AndroidNative)
+            return new ApproovAndroidHttpMessageHandler();
+#endif
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
         handler.ServerCertificateCustomValidationCallback =
             (message, cert, chain, errors) =>

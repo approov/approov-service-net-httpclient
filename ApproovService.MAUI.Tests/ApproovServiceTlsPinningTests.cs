@@ -342,6 +342,26 @@ public class ApproovServiceTlsPinningTests : IDisposable
         Assert.True(ApproovService.VerifyServerTrust(req, realLeaf, genuine, SslPolicyErrors.None));
     }
 
+    // The Android handler passes the certificates of the server without an X509Chain.
+    [Fact]
+    public void VerifyValidatedChain_MatchesOnlyTheLeafAndItsIssuers()
+    {
+        ApproovService.Initialize("dummy-config");
+        using var realCa = CreateCa("CN=Real CA");
+        using var realLeaf = CreateLeafSignedBy(realCa, "CN=example.com");
+        using var rogueCa = CreateCa("CN=Rogue CA");
+        using var rogueLeaf = CreateLeafSignedBy(rogueCa, "CN=example.com");
+
+        foreach (var pinned in new[] { realLeaf, realCa })
+        {
+            ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(pinned)}\"]}}";
+            Assert.True(ApproovService.VerifyValidatedChain("example.com", new[] { realLeaf, realCa }));
+            Assert.False(ApproovService.VerifyValidatedChain("example.com",
+                new[] { rogueLeaf, rogueCa, realLeaf, realCa }));
+        }
+        Assert.False(ApproovService.VerifyValidatedChain("example.com", Array.Empty<X509Certificate2>()));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

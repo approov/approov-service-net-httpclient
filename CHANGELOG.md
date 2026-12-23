@@ -81,6 +81,9 @@ See MIGRATION.md.
 - The Android log tag is `ApproovService`. iOS log lines start with `[ApproovService]`.
 - The 3.5.x names `SetApproovTokenHeader`, `GetApproovTokenHeader`, `SetApproovTraceIDHeader`
   and `GetApproovTraceIDHeader` are obsolete.
+- On Android, the handler from the parameterless constructor uses `AndroidMessageHandler` directly
+  and reuses its connections. Before, each request opened a new connection. This handler does not
+  write the .NET HTTP metrics and traces. To get them, supply your own handler.
 
 ### Removed
 - The failure cache and `SetFailureCacheTTL`.

@@ -40,8 +40,8 @@ internal static class WireFormats
         => Of(terminal, PlatformDefault, HttpClientHandlerIsNative);
 
     /// <summary>
-    /// The format of the transport that ApproovMessageHandler builds: HttpClientHandler on
-    /// Android, NSUrlSessionHandler on iOS.
+    /// The format of the transport that ApproovMessageHandler builds: AndroidMessageHandler on
+    /// Android (HttpClientHandler if UseNativeHttpHandler is off), NSUrlSessionHandler on iOS.
     /// </summary>
     internal static WireFormat OwnTransport
         => PlatformDefault == WireFormat.AndroidNative && !HttpClientHandlerIsNative
