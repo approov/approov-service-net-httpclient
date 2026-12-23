@@ -49,7 +49,15 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         return uri[..authorityStart] + GetAuthority() + uri[authorityEnd..];
     }
 
-    private string GetAuthority() => _request.RequestUri?.Authority ?? "";
+    // The host as the stack sends it: an internationalized name in punycode, and a port only if
+    // it is not the default. IdnHost has no brackets for an IPv6 address, so Host is used then.
+    private string GetAuthority()
+    {
+        Uri? uri = _request.RequestUri;
+        if (uri == null) return "";
+        string host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost;
+        return uri.IsDefaultPort ? host : $"{host}:{uri.Port}";
+    }
 
     private string GetQuery()
     {

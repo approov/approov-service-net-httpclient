@@ -58,6 +58,21 @@ public class ComponentProviderTests
         Assert.Equal(signed, provider.GetComponentValue("@target-uri"));
     }
 
+    // The stack sends an internationalized host in punycode, and a signature base is ASCII.
+    [Theory]
+    [InlineData("https://b\u00fccher.example/x?a=1", "xn--bcher-kva.example")]
+    [InlineData("https://user:pw@b\u00fccher.example:8443/x?a=1", "xn--bcher-kva.example:8443")]
+    [InlineData("https://b\u00fccher.example:443/x?a=1", "xn--bcher-kva.example")]
+    [InlineData("https://EXAMPLE.com:8443/x?a=1", "example.com:8443")]
+    [InlineData("https://[2001:db8::1]:8443/x?a=1", "[2001:db8::1]:8443")]
+    [InlineData("https://[2001:db8::1]/x?a=1", "[2001:db8::1]")]
+    public void GetComponentValue_Host_IsSignedAsTheStackSendsIt(string url, string authority)
+    {
+        var provider = new ApproovHttpMessageComponentProvider(MakeRequest(url));
+        Assert.Equal(authority, provider.GetComponentValue("@authority"));
+        Assert.Equal($"https://{authority}/x?a=1", provider.GetComponentValue("@target-uri"));
+    }
+
     [Fact]
     public void GetComponentValue_Query_RetainsLeadingQuestionMark()
     {
