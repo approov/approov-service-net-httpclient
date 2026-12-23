@@ -178,4 +178,32 @@ public class ApproovServiceSdkTests : IDisposable
         Assert.Equal(1, ApproovService.InstallSignatureCallCount);
         Assert.Equal("message", ApproovService.LastInstallSignatureMessage);
     }
+
+    public static TheoryData<string, Action> DirectCalls => new()
+    {
+        { "GetServerAdjustedCurrentTimeMS", () => ApproovService.GetServerAdjustedCurrentTimeMS() },
+        { "GetAccountMessageSignature", () => ApproovService.GetAccountMessageSignature("m") },
+        { "GetInstallMessageSignature", () => ApproovService.GetInstallMessageSignature("m") },
+        { "GetDeviceID", () => ApproovService.GetDeviceID() },
+        { "FetchConfig", () => ApproovService.FetchConfig() },
+        { "SetDevKey", () => ApproovService.SetDevKey("k") },
+        { "SetDataHashInToken", () => ApproovService.SetDataHashInToken("d") },
+        { "SetInstallAttributes", () => ApproovService.SetInstallAttributes("a") },
+    };
+
+    [Theory]
+    [MemberData(nameof(DirectCalls))]
+    public void DirectCall_SdkException_IsThrownAsApproovException(string name, Action call)
+    {
+        ApproovService.Initialize("dummy-config");
+        var sdkError = new InvalidOperationException("stub");
+        ApproovService.ServerAdjustedTimeException = ApproovService.AccountSignatureException =
+            ApproovService.InstallSignatureException = ApproovService.InstallAttrsException =
+            ApproovService.DirectCallException = sdkError;
+
+        var thrown = Assert.Throws<ApproovException>(call);
+
+        Assert.Same(sdkError, thrown.InnerException);
+        Assert.False(string.IsNullOrEmpty(name));
+    }
 }

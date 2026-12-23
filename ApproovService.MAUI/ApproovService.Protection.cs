@@ -17,9 +17,12 @@ internal sealed class ApproovProtectionRecord
     public string? TraceHeader;
     // header names added by the processed request hook, message signing included
     public readonly List<string> AddedHeaders = new();
-    // substituted headers: the values the app wrote and a digest of the value the layer
-    // installed. The layer keeps no copy of a secret.
-    public readonly List<(string Name, string[] Original, string InstalledDigest)> Headers = new();
+    // substituted headers: the values the app wrote and a digest of each field of the value the
+    // layer installed. The layer keeps no copy of a secret.
+    public readonly List<(string Name, string[] Original, string[] InstalledDigests)> Headers = new();
+    // substituted query parameters: the value the app wrote and a digest of the decoded value
+    // the layer installed
+    public readonly List<(string Key, string Original, string InstalledDigest)> QueryValues = new();
     // the app's URL, and a digest of the URL after query substitution, or null if the query
     // is unchanged
     public Uri? OriginalUri;
@@ -220,9 +223,11 @@ public static partial class ApproovService
     /// Removes the protection the layer applied to a request, so that the request can be
     /// protected again from the app's placeholders: the token and trace headers, the headers
     /// the processed request hook added, and each substituted header that still holds the value
-    /// the layer installed. The URL is restored only if it is still the one the protection was
-    /// applied to. A value the app changed in between is kept. Returns true if the URL was
-    /// restored, so that its query is the app's again and is substituted afresh.
+    /// the layer installed. The URL is restored if it is still the one the protection was
+    /// applied to. If the app changed it, each query parameter that still holds the value the
+    /// layer installed is restored, but not in the URL of a redirect target. A value the app
+    /// changed in between is kept. Returns true if the whole URL was restored, so that its query
+    /// is the app's again and is substituted afresh.
     /// </summary>
     internal static bool StripProtection(HttpRequestMessage request)
     {
@@ -232,31 +237,20 @@ public static partial class ApproovService
         if (record.TokenHeader != null) RemoveRequestHeader(request, record.TokenHeader);
         if (record.TraceHeader != null) RemoveRequestHeader(request, record.TraceHeader);
         foreach (string name in record.AddedHeaders) RemoveRequestHeader(request, name);
-        foreach (var (name, original, installedDigest) in record.Headers)
+        foreach (var (name, original, installedDigests) in record.Headers)
         {
             if (!TryGetRequestHeader(request, name, out var current)) continue;
             // Compare field by field: a handler that runs after the layer can append a field,
-            // and the value the layer installed must still go. The
-            // installed field is replaced by the app's original fields, and every other field
-            // is kept. A header the app changed as a whole is kept and substituted afresh.
-            int installedAt = Array.FindIndex(current,
-                field => ApproovProtectionRecord.Digest(field) == installedDigest);
-            if (installedAt < 0)
-            {
-                if (ApproovProtectionRecord.Digest(string.Join(",", current)) != installedDigest)
-                    continue;
-                current = new[] { string.Join(",", current) };
-                installedAt = 0;
-            }
+            // and the value the layer installed must still go. The installed fields are
+            // replaced by the app's original fields, and every other field is kept. A header
+            // the app changed as a whole is kept and substituted afresh.
+            int installedAt = current.Select(ApproovProtectionRecord.Digest).ToArray()
+                .AsSpan().IndexOf(installedDigests);
+            if (installedAt < 0) continue;
             RemoveRequestHeader(request, name);
-            for (int i = 0; i < current.Length; i++)
-            {
-                if (i != installedAt)
-                    request.Headers.TryAddWithoutValidation(name, current[i]);
-                else
-                    foreach (string value in original)
-                        request.Headers.TryAddWithoutValidation(name, value);
-            }
+            foreach (string value in current.Take(installedAt).Concat(original)
+                    .Concat(current.Skip(installedAt + installedDigests.Length)))
+                request.Headers.TryAddWithoutValidation(name, value);
         }
         if (record.AppliedUriDigest != null && record.OriginalUri != null && request.RequestUri != null
             && ApproovProtectionRecord.Digest(request.RequestUri.AbsoluteUri) == record.AppliedUriDigest)
@@ -264,7 +258,47 @@ public static partial class ApproovService
             request.RequestUri = record.OriginalUri;
             return true;
         }
+        if (!(request.Options.TryGetValue(ServerQueryOption, out bool serverQuery) && serverQuery))
+            RestoreQueryValues(request, record);
         return false;
+    }
+
+    // Puts the app's placeholder back in each query parameter that still holds the value the
+    // layer installed, in a URL that the app changed after the layer protected the request.
+    private static void RestoreQueryValues(HttpRequestMessage request, ApproovProtectionRecord record)
+    {
+        if (request.RequestUri is not { IsAbsoluteUri: true } uri) return;
+        string url = uri.AbsoluteUri;
+        bool changed = false;
+        foreach (string key in record.QueryValues.Select(value => value.Key).Distinct())
+        {
+            // from the last occurrence to the first, so that the positions stay correct. Two
+            // occurrences can hold the same value, so each one takes its own placeholder first.
+            var values = record.QueryValues.Where(value => value.Key == key).ToList();
+            var unused = new List<(string Key, string Original, string InstalledDigest)>(values);
+            foreach (var at in Enumerable.Reverse(FindQueryParameter(url, key)))
+            {
+                string digest = ApproovProtectionRecord.Digest(
+                    Uri.UnescapeDataString(url[at.ValueStart..at.ValueEnd]));
+                var match = unused.FindLast(value => value.InstalledDigest == digest);
+                if (match.Key != null) unused.Remove(match);
+                else match = values.FindLast(value => value.InstalledDigest == digest);
+                if (match.Key == null) continue;
+                url = url[..at.ValueStart] + match.Original + url[at.ValueEnd..];
+                changed = true;
+            }
+        }
+        if (changed) request.RequestUri = new Uri(url, UriKind.Absolute);
+    }
+
+    // The digest of each field of a header value, with the fields as .NET parses them: for a
+    // header such as User-Agent, one value can become several fields.
+    private static string[] InstalledFieldDigests(string name, string value)
+    {
+        using var parsed = new HttpRequestMessage();
+        parsed.Headers.TryAddWithoutValidation(name, value);
+        return (TryGetRequestHeader(parsed, name, out var fields) ? fields : new[] { value })
+            .Select(ApproovProtectionRecord.Digest).ToArray();
     }
 
     // ---- query parameters ----
@@ -276,10 +310,11 @@ public static partial class ApproovService
     private static List<QueryOccurrence> FindQueryParameter(string url, string key)
     {
         var found = new List<QueryOccurrence>();
-        int question = url.IndexOf('?');
-        if (question < 0) return found;
-        int hash = url.IndexOf('#', question);
+        // the query ends at the fragment, and a '?' in the fragment does not start one
+        int hash = url.IndexOf('#');
         int end = hash < 0 ? url.Length : hash;
+        int question = url.IndexOf('?', 0, end);
+        if (question < 0) return found;
         int pos = question + 1;
         while (pos <= end)
         {

@@ -76,6 +76,13 @@ public static partial class ApproovService
     internal static byte[]? PublicKeyBytes = null;
     // When true, public-key extraction fails for every certificate (cannot pin it).
     internal static bool ExtractReturnsNull = false;
+    // Answers the platform validation of the certificates that a server sent.
+    internal static Func<string, IReadOnlyList<X509Certificate2>, IReadOnlyList<X509Certificate2>?>? ValidatedChainFor = null;
+    // Thrown by the direct SDK calls that have no exception of their own.
+    internal static Exception? DirectCallException = null;
+
+    private static partial IReadOnlyList<X509Certificate2>? PlatformValidatedChain(
+        string host, IReadOnlyList<X509Certificate2> sent) => ValidatedChainFor?.Invoke(host, sent);
 
     // Captures everything written through ApproovService.Log so tests can assert that a
     // fail-open path is actually reported rather than proceeding silently.
@@ -132,6 +139,8 @@ public static partial class ApproovService
         PinsCallCount = 0;
         PublicKeyBytes = null;
         ExtractReturnsNull = false;
+        ValidatedChainFor = null;
+        DirectCallException = null;
         LastInstallAttrs = null;
         ServerAdjustedTimeMS = null;
         ServerAdjustedTimeException = null;
@@ -214,17 +223,20 @@ public static partial class ApproovService
 
     private static partial void PlatformSetDataHashInToken(string data)
     {
+        if (DirectCallException != null) throw DirectCallException;
         SetDataHashCallCount++;
         LastDataHashValue = data;
     }
 
     private static partial void PlatformSetDevKey(string devKey)
     {
+        if (DirectCallException != null) throw DirectCallException;
         DevKeyCallCount++;
         LastDevKey = devKey;
     }
 
-    private static partial string? PlatformGetDeviceID() => "test-device-id";
+    private static partial string? PlatformGetDeviceID()
+        => DirectCallException != null ? throw DirectCallException : "test-device-id";
 
     private static partial string? PlatformGetAccountMessageSignature(string message)
     {
@@ -262,6 +274,7 @@ public static partial class ApproovService
 
     private static partial string? PlatformFetchConfig()
     {
+        if (DirectCallException != null) throw DirectCallException;
         FetchConfigCallCount++;
         return FetchConfigResult;
     }

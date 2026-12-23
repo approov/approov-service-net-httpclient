@@ -405,6 +405,39 @@ public class ApproovMessageHandlerTests : IDisposable
         Assert.Equal(2, transports[1].Requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnedTransport_PinCheckCouldNotReadThePins_NextRequestAfterRecoveryUsesANewTransport(
+        bool pinsKnownBefore)
+    {
+        const string pins = "{\"example.com\":[\"pin-a\"]}";
+        ApproovService.Initialize("dummy-config");
+        var transports = new List<CountingTransport>();
+        using var client = new HttpClient(new ApproovMessageHandler(
+            () => { var t = new CountingTransport(); transports.Add(t); return t; }));
+        if (pinsKnownBefore)
+        {
+            ApproovService.PinsJson = pins;
+            await client.GetAsync("https://example.com/0");
+        }
+
+        ApproovService.PinsException = new InvalidOperationException("stub");
+        await client.GetAsync("https://example.com/1");
+        // the TLS check of that connection cannot read the pins, so it relies on OS trust
+        Assert.True(ApproovService.VerifyPinsForHost("example.com",
+            Array.Empty<System.Security.Cryptography.X509Certificates.X509Certificate2>()));
+        Assert.Single(transports);
+
+        ApproovService.PinsException = null;
+        ApproovService.PinsJson = pins;
+        await client.GetAsync("https://example.com/2");
+        await client.GetAsync("https://example.com/3");
+
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(2, transports[1].Requests);
+    }
+
     [Fact]
     public async Task CallerSuppliedTransport_PinSetChanges_LogsAWarningOnce()
     {

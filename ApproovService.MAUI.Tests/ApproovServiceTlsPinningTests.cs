@@ -342,7 +342,43 @@ public class ApproovServiceTlsPinningTests : IDisposable
         Assert.True(ApproovService.VerifyServerTrust(req, realLeaf, genuine, SslPolicyErrors.None));
     }
 
-    // The Android handler passes the certificates of the server without an X509Chain.
+    // The callback of the native Android handler has only the certificates that the server sent.
+    [Fact]
+    public void VerifyServerTrust_ServerOmitsItsRoot_RootPinMatchesTheValidatedChain()
+    {
+        ApproovService.Initialize("dummy-config");
+        using var root = CreateCa("CN=Root");
+        using var intermediate = CreateIntermediateSignedBy(root, "CN=Intermediate", false);
+        using var leaf = CreateLeafSignedBy(intermediate, "CN=example.com");
+        using var unrelated = CreateCa("CN=Unrelated");
+        var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
+        using var chain = new X509Chain();
+        chain.ChainPolicy.ExtraStore.Add(leaf);
+        chain.ChainPolicy.ExtraStore.Add(intermediate);
+        ApproovService.ValidatedChainFor = (host, sent) =>
+        {
+            Assert.Equal("example.com", host);
+            Assert.Equal(new[] { leaf.Subject, intermediate.Subject }, sent.Select(c => c.Subject));
+            return new[] { leaf, intermediate, root };
+        };
+
+        ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(root)}\"]}}";
+        Assert.True(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None));
+        // the managed trust roots
+        ApproovService.PinsJson = $"{{\"example.com\":[],\"*\":[\"{PinForCert(root)}\"]}}";
+        Assert.True(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None));
+        ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(unrelated)}\"]}}";
+        Assert.False(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None));
+
+        // no validated chain: the certificates that the server sent
+        ApproovService.ValidatedChainFor = (_, _) => null;
+        ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(intermediate)}\"]}}";
+        Assert.True(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None));
+        ApproovService.PinsJson = $"{{\"example.com\":[\"{PinForCert(root)}\"]}}";
+        Assert.False(ApproovService.VerifyServerTrust(req, leaf, chain, SslPolicyErrors.None));
+    }
+
+    // The Android handler passes the validated chain without an X509Chain.
     [Fact]
     public void VerifyValidatedChain_MatchesOnlyTheLeafAndItsIssuers()
     {

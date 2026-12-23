@@ -252,7 +252,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
     private static byte[]? InstallSignature(string message, List<(string, string)> missing)
     {
         string? base64;
-        try { base64 = Approov.ApproovService.GetInstallMessageSignature(message); }
+        try { base64 = Approov.ApproovService.SignerInstallSignature(message); }
         catch (Exception e) { missing.Add(("install", "unavailable: " + e.GetType().Name)); return null; }
         if (string.IsNullOrEmpty(base64)) { missing.Add(("install", "unavailable")); return null; }
         try
@@ -266,7 +266,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
     private static byte[]? AccountSignature(string message, List<(string, string)> missing)
     {
         string? base64;
-        try { base64 = Approov.ApproovService.GetAccountMessageSignature(message); }
+        try { base64 = Approov.ApproovService.SignerAccountSignature(message); }
         catch (Exception e) { missing.Add(("account", "unavailable: " + e.GetType().Name)); return null; }
         if (string.IsNullOrEmpty(base64)) { missing.Add(("account", "unavailable")); return null; }
         try { return Convert.FromBase64String(base64); }

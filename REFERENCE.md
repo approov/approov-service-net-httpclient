@@ -175,13 +175,14 @@ These methods throw `InitializationFailureException` before any `Initialize`.
 * On a redirect to another origin (scheme, host or port), the layer also removes `Authorization` and `Proxy-Authorization`. It keeps `Cookie`, the binding header and the other app headers.
 * The target is then protected as a new request, with a token fetched for the target URL.
 * A redirect that keeps the method sends the body again only if the content is a `ByteArrayContent`, for example `StringContent`. Otherwise the request fails with `HttpRequestException`.
-* The same rules apply when an app or a retry handler sends the same `HttpRequestMessage` again.
+* The same rules apply when an app or a retry handler sends the same `HttpRequestMessage` again. If the app changed the URL, each query parameter that still has the substituted value gets its placeholder back.
 
 ### Pinning
 
 * The pin set is looked up by the exact host. Case is ignored and one trailing dot is ignored. A key is never a pattern, so a domain's pins do not apply to its subdomains.
 * A listed host with no pins uses the Managed Trust Roots under `*`. If there are none, the connection uses OS trust and the layer logs one warning for that host.
-* If the pins cannot be read, the connection uses OS trust and the layer logs an error that names the host.
+* If the pins cannot be read, the connection uses OS trust and the layer logs an error that names the host. When the pins can be read again, the handler from the parameterless constructor sends new requests on new connections.
+* A pin can match the server certificate or any issuer up to the trusted root, also when the server does not send its root.
 * A connection that fails the pin check fails with the TLS error of the platform handler: the same exception that the handler raises for any certificate that it does not trust. With `SocketsHttpHandler`, and on Android, this is `HttpRequestException`. On iOS the type comes from `NSUrlSessionHandler`. The layer does not throw `PinningErrorException`.
 * The platform certificate validation runs first. The pin check cannot accept a certificate that the platform rejects.
 * The layer checks the pins inside the TLS certificate callback, and that callback is the trust decision for the connection. The layer does not consult `HandlePinningShouldProcessRequest`, so a mutator cannot turn off pinning. This is a decision of this package.

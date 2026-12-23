@@ -98,6 +98,12 @@ See MIGRATION.md.
 - `ApproovMessageHandler` fetches the token on the thread pool. A request does not block the thread
   that sends it, and a request that is already cancelled makes no fetch. The mutator hooks run on
   the thread pool too.
+- On Android, a pin can match the trusted root when the server does not send its root.
+- If a pin check cannot read the pins, its connection is not used after the pins can be read
+  again. This applies to the handler from the parameterless constructor.
+- When an app changes the URL of a request and sends it again, each substituted query parameter
+  gets its placeholder back first. A substituted header that .NET parses to more than one field,
+  for example `User-Agent`, gets its placeholder back too.
 - `@target-uri` has no user information.
 - A signature covers each component once, also when the token header is `Authorization`.
 - The method, the URL and the header values are signed as the transport of the request sends them.

@@ -1,5 +1,6 @@
 // ApproovService.MAUI/Platforms/Android/ApproovServicePlatform.cs
 using System.Security.Cryptography.X509Certificates;
+using Android.Runtime;
 using Com.Criticalblue.Approovsdk;
 using Java.Security.Cert;
 
@@ -74,6 +75,39 @@ public static partial class ApproovService
 
     private static partial string? PlatformFetchConfig()
         => global::Com.Criticalblue.Approovsdk.Approov.FetchConfig();
+
+    /// <summary>The certificate validation of the platform, with its network security configuration.</summary>
+    internal static Javax.Net.Ssl.IX509TrustManager PlatformTrustManager()
+    {
+        var factory = Javax.Net.Ssl.TrustManagerFactory.GetInstance(
+                Javax.Net.Ssl.TrustManagerFactory.DefaultAlgorithm)
+            ?? throw new InvalidOperationException("The platform has no TrustManagerFactory");
+        factory.Init((Java.Security.KeyStore?)null);
+        // On API 23 the platform trust manager does not match the interface with a C# cast.
+        return factory.GetTrustManagers()?.FirstOrDefault()?.JavaCast<Javax.Net.Ssl.IX509TrustManager>()
+            ?? throw new InvalidOperationException("The platform has no X509TrustManager");
+    }
+
+    private static partial IReadOnlyList<X509Certificate2>? PlatformValidatedChain(
+        string host, IReadOnlyList<X509Certificate2> sent)
+    {
+        try
+        {
+            var factory = CertificateFactory.GetInstance("X.509")!;
+            var chain = sent.Select(certificate => (Java.Security.Cert.X509Certificate)
+                factory.GenerateCertificate(new System.IO.MemoryStream(certificate.RawData))!).ToArray();
+            return new Android.Net.Http.X509TrustManagerExtensions(PlatformTrustManager())
+                .CheckServerTrusted(chain, "GENERIC", host)!
+                .Select(certificate => X509CertificateLoader.LoadCertificate(certificate.GetEncoded()!)).ToList();
+        }
+        catch (Exception e)
+        {
+            // for example, a handler with its own trusted certificates
+            Log(ApproovLogLevel.Debug, $"No validated chain for {host}, "
+                + $"pins checked against the certificates of the server: {e.GetType().Name}");
+            return null;
+        }
+    }
 
     private static partial byte[]? PlatformExtractPublicKeyBytes(X509Certificate2 cert)
     {

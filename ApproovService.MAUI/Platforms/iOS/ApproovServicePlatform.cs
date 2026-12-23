@@ -77,6 +77,10 @@ public static partial class ApproovService
 
     // Console.WriteLine reaches the device log on iOS and, unlike Debug.WriteLine, is not
     // compiled out of release builds.
+    // the certificate callbacks on iOS get the validated chain
+    private static partial IReadOnlyList<X509Certificate2>? PlatformValidatedChain(
+        string host, IReadOnlyList<X509Certificate2> sent) => null;
+
     private static partial void PlatformLog(ApproovLogLevel level, string message)
         => Console.WriteLine($"[ApproovService] [{level}] {message}");
 

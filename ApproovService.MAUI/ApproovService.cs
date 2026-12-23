@@ -50,6 +50,8 @@ public static partial class ApproovService
     private static readonly object _pinGenerationLock = new();
     private static string? _pinsDigest;
     private static volatile bool _pinsHaveEntries;
+    // true from a pin check that could not read the pins until the next read that succeeds
+    private static volatile bool _pinReadFailed;
     private static long _pinGeneration;
     private static ApproovLogLevel _loggingLevel = ApproovLogLevel.Info;
     // hosts already warned about falling back to OS trust, so the warning is written once each
@@ -75,6 +77,10 @@ public static partial class ApproovService
     private static partial string? PlatformGetPinsJSON(string pinType);
     private static partial string? PlatformFetchConfig();
     private static partial byte[]? PlatformExtractPublicKeyBytes(X509Certificate2 cert);
+    // The chain, up to the trusted root, that the platform validates for the certificates a
+    // server sent, leaf first. Null if the certificate callback already has it, or on a failure.
+    private static partial IReadOnlyList<X509Certificate2>? PlatformValidatedChain(
+        string host, IReadOnlyList<X509Certificate2> sent);
     // Writes to the platform log (logcat on Android, the device console on iOS). Must not
     // be compiled out of release builds.
     private static partial void PlatformLog(ApproovLogLevel level, string message);
@@ -250,6 +256,7 @@ public static partial class ApproovService
         {
             _pinsDigest = null;
             _pinsHaveEntries = false;
+            _pinReadFailed = false;
             Interlocked.Increment(ref _pinGeneration);
         }
     }
@@ -257,20 +264,23 @@ public static partial class ApproovService
     /// <summary>
     /// Records the pin set read from the SDK. If it differs from the last one read, the pin
     /// generation goes up. The first read after initialization sets the baseline only: no
-    /// connection was checked against any other pin set of this initialization.
+    /// connection was checked against any other pin set of this initialization. If a pin check
+    /// could not read the pins before, the generation goes up in each case, so that the
+    /// connection that relied on OS trust is not used again.
     /// </summary>
     internal static void NotePins(string? pinsJson)
     {
         string digest = ApproovProtectionRecord.Digest(pinsJson ?? "");
         lock (_pinGenerationLock)
         {
-            if (_pinsDigest == digest) return;
-            if (_pinsDigest != null)
+            if (_pinsDigest == digest && !_pinReadFailed) return;
+            if (_pinsDigest != null || _pinReadFailed)
             {
                 Interlocked.Increment(ref _pinGeneration);
                 Log(ApproovLogLevel.Debug,
                     "Approov pins changed: new requests use new connections");
             }
+            _pinReadFailed = false;
             _pinsDigest = digest;
             _pinsHaveEntries = HasPinEntries(pinsJson);
         }
@@ -621,14 +631,21 @@ public static partial class ApproovService
     public static string? GetDeviceID()
     {
         EnsureInitialized();
-        return _isBypassMode ? null : PlatformGetDeviceID();
+        return _isBypassMode ? null : RequestSdk("getDeviceID", PlatformGetDeviceID);
     }
 
     public static string? GetAccountMessageSignature(string message)
     {
         EnsureInitialized();
-        return _isBypassMode ? null : PlatformGetAccountMessageSignature(message);
+        return RequestSdk("getAccountMessageSignature", () => SignerAccountSignature(message));
     }
+
+    // For the signer, which reports an SDK exception itself and sends the request unsigned.
+    internal static string? SignerAccountSignature(string message)
+        => _isBypassMode ? null : PlatformGetAccountMessageSignature(message);
+
+    internal static string? SignerInstallSignature(string message)
+        => _isBypassMode ? null : PlatformGetInstallMessageSignature(message);
 
     /// <summary>
     /// Deprecated alias of <see cref="GetAccountMessageSignature"/>. It returns the same value
@@ -646,7 +663,7 @@ public static partial class ApproovService
     public static string? GetInstallMessageSignature(string message)
     {
         EnsureInitialized();
-        return _isBypassMode ? null : PlatformGetInstallMessageSignature(message);
+        return RequestSdk("getInstallMessageSignature", () => SignerInstallSignature(message));
     }
 
     /// <summary>
@@ -657,7 +674,7 @@ public static partial class ApproovService
     public static long GetServerAdjustedCurrentTimeMS()
     {
         EnsureProtectionEnabled(nameof(GetServerAdjustedCurrentTimeMS));
-        return PlatformGetServerAdjustedCurrentTimeMS();
+        return RequestSdk("getServerAdjustedCurrentTimeMS", PlatformGetServerAdjustedCurrentTimeMS);
     }
 
     /// <summary>
@@ -694,7 +711,8 @@ public static partial class ApproovService
         {
             // The SDK data hash is global persistent state. Use the same lock as bound
             // request processing and direct token fetches to prevent mid-fetch changes.
-            lock (_bindingFetchLock) PlatformSetDataHashInToken(data);
+            lock (_bindingFetchLock)
+                RequestSdk("setDataHashInToken", () => { PlatformSetDataHashInToken(data); return true; });
         }
     }
 
@@ -711,13 +729,13 @@ public static partial class ApproovService
     public static void SetDevKey(string devKey)
     {
         EnsureInitialized();
-        if (!_isBypassMode) PlatformSetDevKey(devKey);
+        if (!_isBypassMode) RequestSdk("setDevKey", () => { PlatformSetDevKey(devKey); return true; });
     }
 
     public static string? FetchConfig()
     {
         EnsureInitialized();
-        return _isBypassMode ? null : PlatformFetchConfig();
+        return _isBypassMode ? null : RequestSdk("fetchConfig", PlatformFetchConfig);
     }
 }
 
@@ -842,11 +860,12 @@ public static partial class ApproovService
             }
             Log(ApproovLogLevel.Debug, "Approov pins refresh requested");
         }
-        else if (!_pinsHaveEntries)
+        else if (!_pinsHaveEntries || _pinReadFailed)
         {
             // The 3.7.0 SDK holds no pins until the first token fetch, and it does
-            // not always flag their arrival. Until pins are known, read them at each request,
-            // so that a connection made on OS trust alone is retired once pins arrive.
+            // not always flag their arrival. Until pins are known, and after a pin check that
+            // could not read them, read them at each request, so that a connection made on OS
+            // trust alone is retired once pins arrive.
             try { NotePins(PlatformGetPinsJSON("public-key-sha256")); }
             catch (Exception e)
             {
@@ -1084,7 +1103,7 @@ public static partial class ApproovService
                 continue;
             }
             SetRequestHeader(request, header, installed);
-            record.Headers.Add((header, originalValues, ApproovProtectionRecord.Digest(installed)));
+            record.Headers.Add((header, originalValues, InstalledFieldDigests(header, installed)));
         }
     }
 
@@ -1094,6 +1113,7 @@ public static partial class ApproovService
         if (request.RequestUri == null) return;
         string originalUrl = request.RequestUri.AbsoluteUri;
         string url = originalUrl;
+        var replaced = new List<(string Key, int Occurrence, string Placeholder)>();
         foreach (string queryKey in GetSubstitutionQueryParams())
         {
             // every occurrence is substituted, each value looked up as its own key
@@ -1119,6 +1139,7 @@ public static partial class ApproovService
                     if (IsCarriedInQuery(candidate, queryKey, occurrence, secureString))
                     {
                         url = candidate;
+                        replaced.Add((queryKey, occurrence, value));
                         if (!mutations.SubstitutionQueryParamKeys.Contains(queryKey))
                             mutations.AddSubstitutionQueryParamKey(queryKey);
                     }
@@ -1133,6 +1154,7 @@ public static partial class ApproovService
                     Log(ApproovLogLevel.Debug, $"Secure string not substituted in query parameter {queryKey}: "
                         + $"secure string fetch status {DescribeStatus(result)}, status sent in its place");
                     url = url[..at.ValueStart] + failureStatus + url[at.ValueEnd..];
+                    replaced.Add((queryKey, occurrence, value));
                 }
                 else
                 {
@@ -1148,6 +1170,12 @@ public static partial class ApproovService
             throw new ApproovException("Query parameter substitution: invalid URL");
         record.OriginalUri = request.RequestUri;
         record.AppliedUriDigest = ApproovProtectionRecord.Digest(applied.AbsoluteUri);
+        foreach (var (key, occurrence, placeholder) in replaced)
+        {
+            var at = FindQueryParameter(applied.AbsoluteUri, key)[occurrence];
+            record.QueryValues.Add((key, placeholder, ApproovProtectionRecord.Digest(
+                Uri.UnescapeDataString(applied.AbsoluteUri[at.ValueStart..at.ValueEnd]))));
+        }
         request.RequestUri = applied;
     }
 
@@ -1188,6 +1216,17 @@ public static partial class ApproovService
         // name/expiry failure it reported must reject the connection before pinning.
         if (sslPolicyErrors != SslPolicyErrors.None) return false;
         if (serverCert == null || chain == null) return false;
+        if (chain.ChainElements.Count == 0 && _sdkInitialized && !_isBypassMode)
+        {
+            // The callback of the native Android handler has only the certificates that the
+            // server sent. A server does not have to send its root, and a pin can match it.
+            var sent = new List<X509Certificate2> { serverCert };
+            foreach (var certificate in chain.ChainPolicy.ExtraStore)
+                AddCertificateIfMissing(sent, certificate);
+            var validated = PlatformValidatedChain(request.RequestUri?.Host ?? "", sent);
+            if (validated != null)
+                return VerifyPinning(request, CollectIssuerPath(serverCert, validated));
+        }
         return VerifyPinning(request, CollectChainCertificates(serverCert, chain));
     }
 
@@ -1228,8 +1267,8 @@ public static partial class ApproovService
     }
 
     /// <summary>
-    /// Checks the pins of a host against the certificates of a server, leaf first, that the
-    /// platform validated. Only the leaf and its issuers can match a pin.
+    /// Checks the pins of a host against the chain that the platform validated, leaf first.
+    /// Only the leaf and its issuers can match a pin.
     /// </summary>
     internal static bool VerifyValidatedChain(string host, IReadOnlyList<X509Certificate2> certificates)
         => certificates.Count > 0
@@ -1387,6 +1426,7 @@ public static partial class ApproovService
         try { pinsJson = PlatformGetPinsJSON("public-key-sha256"); NotePins(pinsJson); }
         catch (Exception e)
         {
+            lock (_pinGenerationLock) _pinReadFailed = true;
             Log(ApproovLogLevel.Error, $"Approov pins for {host} could not be read, "
                 + $"connection relies on OS trust: {e.GetType().Name}");
             return true;

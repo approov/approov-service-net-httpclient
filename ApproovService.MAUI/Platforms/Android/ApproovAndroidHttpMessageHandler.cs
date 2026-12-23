@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Security.Cryptography.X509Certificates;
 using Android.Net.Http;
-using Android.Runtime;
 using Javax.Net.Ssl;
 using Xamarin.Android.Net;
 using JavaCertificateException = Java.Security.Cert.CertificateException;
@@ -36,12 +35,7 @@ internal sealed class ApproovAndroidHttpMessageHandler : AndroidMessageHandler
 
     private static SSLSocketFactory CreateFactory(string host)
     {
-        var factory = TrustManagerFactory.GetInstance(TrustManagerFactory.DefaultAlgorithm)
-            ?? throw new InvalidOperationException("The platform has no TrustManagerFactory");
-        factory.Init((Java.Security.KeyStore?)null);
-        // On API 23 the platform trust manager does not match the interface with a C# cast.
-        var platform = factory.GetTrustManagers()?.FirstOrDefault()?.JavaCast<IX509TrustManager>()
-            ?? throw new InvalidOperationException("The platform has no X509TrustManager");
+        var platform = ApproovService.PlatformTrustManager();
         var context = SSLContext.GetInstance("TLS")
             ?? throw new InvalidOperationException("The platform has no TLS SSLContext");
         context.Init(null, new ITrustManager[] { new PinningTrustManager(host, platform) }, null);
@@ -71,12 +65,13 @@ internal sealed class ApproovAndroidHttpMessageHandler : AndroidMessageHandler
 
         public void CheckServerTrusted(JavaX509Certificate[]? chain, string? authType)
         {
-            _validator.CheckServerTrusted(chain, authType, _host);
+            // The returned chain has the trusted root, which a server does not have to send.
+            var validated = _validator.CheckServerTrusted(chain, authType, _host);
 
             bool trusted;
             try
             {
-                trusted = ApproovService.VerifyValidatedChain(_pinHost, chain!
+                trusted = ApproovService.VerifyValidatedChain(_pinHost, validated!
                     .Select(certificate => X509CertificateLoader.LoadCertificate(certificate.GetEncoded()!)).ToList());
             }
             catch (Exception e) when (e is not JavaCertificateException)
