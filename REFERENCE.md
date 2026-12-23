@@ -235,6 +235,18 @@ The signatures:
 
 The signer signs only a request that carries the token header. The `created` and `expires` times use the server-adjusted time while protection is on. `@target-uri` is the URL as it is sent. It has no user information, no fragment and no default port.
 
+The transports write some values in different ways. The signer uses the form of the transport that sends the request:
+
+| Signed value | `NSUrlSessionHandler` | Android native handler | `SocketsHttpHandler` |
+|---|---|---|---|
+| Several values of one header | `one,two` | `one,two` | `one, two` |
+| Several values of `Cookie` | `a=1,b=2` | `a=1,b=2` | `a=1; b=2` |
+| `[` and `]` in the path or the query | `%5B` and `%5D` | no change | no change |
+| A `?` with no query after it | kept | removed | kept |
+| Method | upper case | no change | upper case for a standard method |
+
+`HttpClientHandler` uses the native handler of the platform, unless the build property `UseNativeHttpHandler` is `false`. Then it uses `SocketsHttpHandler`. For a custom terminal handler, and for a direct call of `UpdateRequestWithApproov`, the signer uses the form of the native handler.
+
 The failure rules:
 
 * **Fail open.** If one signature is not available, the request is signed with the other. The layer logs a warning the first time, then debug lines. If no signature is available, the request proceeds unsigned. The layer logs an error the first time, then debug lines.

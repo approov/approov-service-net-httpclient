@@ -97,8 +97,8 @@ See MIGRATION.md.
   the thread pool too.
 - `@target-uri` has no user information.
 - A signature covers each component once, also when the token header is `Authorization`.
-- A header value is signed as it is sent. The products of a `User-Agent` have a space between them,
-  and the value has no whitespace at its start or end.
+- The method, the URL and the header values are signed as the transport of the request sends them.
+  See "Message signing" in REFERENCE.md.
 - `@target-uri` and `@authority` have an internationalized host in punycode.
 - **A pin change reaches pooled connections.** When the pin set changes, the handler from the
   parameterless constructor sends new requests through a new transport. The new transport uses the

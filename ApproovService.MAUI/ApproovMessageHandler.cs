@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Approov.Util.Sig;
 
 namespace Approov;
 
@@ -106,6 +107,10 @@ public class ApproovMessageHandler : DelegatingHandler
     private async Task<SentRequest> SendOnceWithApproovAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        // the signature covers the values as this transport writes them
+        request.Options.Set(WireFormats.Option, _ownsTransport
+            ? WireFormats.OwnTransport : WireFormats.Of(TerminalHandlerOf(InnerHandler!)));
+
         // The token fetch can block for the time of a network request, so it does not run on the
         // caller's thread, which can be the UI thread of the app. A token that is already
         // cancelled stops the step before it starts. A step that has started is always awaited,

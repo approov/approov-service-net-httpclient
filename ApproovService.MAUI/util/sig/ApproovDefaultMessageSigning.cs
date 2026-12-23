@@ -144,6 +144,9 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
     public virtual HttpRequestMessage HandleInterceptorProcessedRequest(
         HttpRequestMessage request, ApproovRequestMutations changes)
     {
+        // read first, because the hook can return a new request without the option
+        WireFormat format = WireFormats.Of(request);
+
         // the decisions make their changes before signing, so the signature covers them
         if (_decisions != null)
         {
@@ -166,7 +169,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
         try
         {
             SignatureParameters baseParams = factory.BuildSignatureParameters(request, changes);
-            var provider = new ApproovHttpMessageComponentProvider(request);
+            var provider = new ApproovHttpMessageComponentProvider(request, format);
             IReadOnlyList<string> algs = factory.GetAlgorithms();
             if (algs.Count == 0)
             {

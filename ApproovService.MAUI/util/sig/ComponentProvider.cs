@@ -18,9 +18,16 @@ public interface IComponentProvider
 public class ApproovHttpMessageComponentProvider : IComponentProvider
 {
     private readonly HttpRequestMessage _request;
+    private readonly WireFormat _format;
 
     public ApproovHttpMessageComponentProvider(HttpRequestMessage request)
-        => _request = request;
+        : this(request, WireFormats.Of(request)) { }
+
+    internal ApproovHttpMessageComponentProvider(HttpRequestMessage request, WireFormat format)
+    {
+        _request = request;
+        _format = format;
+    }
 
     public string GetComponentValue(StringItem identifier)
     {
@@ -34,9 +41,9 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
     {
         return identifier switch
         {
-            "@method" => _request.Method.Method,
+            "@method" => GetMethod(),
             "@target-uri" => GetTargetUri(),
-            "@path" => _request.RequestUri?.AbsolutePath ?? "/",
+            "@path" => GetPath(),
             "@authority" => GetAuthority(),
             "@scheme" => _request.RequestUri?.Scheme ?? "",
             "@query" => GetQuery(),
@@ -48,6 +55,36 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
             _ => GetHeaderValue(identifier)
         };
     }
+
+    // NSUrlSessionHandler sends each method in upper case. SocketsHttpHandler does this for the
+    // standard methods only, which HttpMethod.Parse also does. HttpURLConnection sends the method
+    // as it is, and rejects a method that is not a standard one in upper case.
+    private string GetMethod() => _format switch
+    {
+        WireFormat.IosNative => _request.Method.Method.ToUpperInvariant(),
+        WireFormat.Sockets => HttpMethod.Parse(_request.Method.Method).Method,
+        _ => _request.Method.Method
+    };
+
+    private string GetPath() => EncodeAsSent(_request.RequestUri?.AbsolutePath ?? "/");
+
+    // The query with its "?", or an empty string. HttpURLConnection does not send a "?" that has
+    // no query after it.
+    private string GetSentQuery()
+    {
+        string uri = _request.RequestUri?.AbsoluteUri ?? "";
+        int hash = uri.IndexOf('#');
+        if (hash >= 0) uri = uri[..hash];
+        int start = uri.IndexOf('?');
+        string query = start < 0 ? "" : uri[start..];
+        return _format == WireFormat.AndroidNative && query == "?" ? "" : EncodeAsSent(query);
+    }
+
+    // NSURL encodes the square brackets, which Uri keeps.
+    private string EncodeAsSent(string pathOrQuery)
+        => _format == WireFormat.IosNative
+            ? pathOrQuery.Replace("[", "%5B").Replace("]", "%5D")
+            : pathOrQuery;
 
     // RFC 9421 section 2.2.2: the target URI as the stack sends it. The stack never sends the
     // user information or the fragment, so they are not signed. An "@" in the path or the query
@@ -62,7 +99,9 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         int authorityStart = schemeEnd + 3;
         int authorityEnd = uri.IndexOfAny(new[] { '/', '?' }, authorityStart);
         if (authorityEnd < 0) authorityEnd = uri.Length;
-        return uri[..authorityStart] + GetAuthority() + uri[authorityEnd..];
+        int queryStart = uri.IndexOf('?', authorityEnd);
+        string path = queryStart < 0 ? uri[authorityEnd..] : uri[authorityEnd..queryStart];
+        return uri[..authorityStart] + GetAuthority() + EncodeAsSent(path) + GetSentQuery();
     }
 
     // The host as the stack sends it: an internationalized name in punycode, and a port only if
@@ -78,8 +117,8 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
     private string GetQuery()
     {
         // RFC 9421 §2.2.7: the @query value includes the leading '?', and an absent query
-        // is represented by a single '?'. .NET's Uri.Query already retains the leading '?'.
-        string q = _request.RequestUri?.Query ?? "";
+        // is represented by a single '?'.
+        string q = GetSentQuery();
         return q.Length > 0 ? q : "?";
     }
 
@@ -106,12 +145,7 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
             .Replace("%2A", "*").Replace("~", "%7E");
     }
 
-    private string GetRequestTarget()
-    {
-        string path = _request.RequestUri?.AbsolutePath ?? "/";
-        string query = _request.RequestUri?.Query ?? "";
-        return query.Length > 0 ? path + query : path;
-    }
+    private string GetRequestTarget() => GetPath() + GetSentQuery();
 
     // RFC 9421 section 2.1: the value of the header as the stack writes it, with the whitespace
     // at the start and at the end removed.
@@ -124,18 +158,25 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         throw new InvalidOperationException($"Header not found: {header}");
     }
 
-    private static bool TryGetValue(System.Net.Http.Headers.HttpHeaders headers,
+    private bool TryGetValue(System.Net.Http.Headers.HttpHeaders headers,
         string name, out string value)
     {
         value = "";
         try
         {
             // This call parses the values and stores the result, which is what the stack then
-            // sends. NonValidated joins them with the separator of the header: a space for the
-            // products of a User-Agent, and ", " for most headers.
-            if (!headers.TryGetValues(name, out _)
-                || !headers.NonValidated.TryGetValues(name, out var values))
-                return false;
+            // sends.
+            if (!headers.TryGetValues(name, out var parsed)) return false;
+            if (_format != WireFormat.Sockets)
+            {
+                // the native handlers join the values of each other header with "," only
+                bool products = name.Equals("User-Agent", StringComparison.OrdinalIgnoreCase);
+                value = string.Join(products ? " " : ",", parsed);
+                return true;
+            }
+            // NonValidated joins them with the separator of the header, as SocketsHttpHandler
+            // does: a space for a User-Agent, "; " for a Cookie and ", " for most headers.
+            if (!headers.NonValidated.TryGetValues(name, out var values)) return false;
             value = values.ToString();
             return true;
         }
