@@ -127,6 +127,8 @@ The rules for an exception from a hook on the request path:
 
 The mutator that is in force when the layer first processes a request also governs the redirects and the resends of that request.
 
+`ApproovMessageHandler` calls the hooks on a thread of the thread pool. Do not touch the user interface in a hook.
+
 ## Direct methods
 
 These methods throw `InitializationFailureException` before any `Initialize`.
@@ -159,7 +161,7 @@ These methods throw `InitializationFailureException` before any `Initialize`.
 | `ApproovMessageHandler()` | A `DelegatingHandler` over a platform handler that the layer builds: `HttpClientHandler` on Android, `NSUrlSessionHandler` on iOS. When the pin set changes, it sends new requests through a new platform handler. |
 | `ApproovMessageHandler(HttpMessageHandler inner)` | Uses your handler chain. The terminal handler must be `HttpClientHandler`, `SocketsHttpHandler`, `AndroidMessageHandler` or `NSUrlSessionHandler`, otherwise the constructor throws `ArgumentException`. The layer turns off automatic redirects on it and installs pinning in front of any certificate callback that it has. |
 | `ApproovMessageHandler(HttpMessageHandler inner, bool automaticRedirectsAlreadyDisabled)` | For another terminal handler type. Pass `true` only after you turn off the automatic redirects of the whole chain. `false` throws `ArgumentException`. The layer installs pinning if the terminal type has a certificate callback. Otherwise it logs an error, and you must check the pins yourself with `VerifyServerTrust`. |
-| `ApproovService.UpdateRequestWithApproov(HttpRequestMessage request)` | The request processing that `ApproovMessageHandler` calls. Returns `ApproovUpdateResponse`. |
+| `ApproovService.UpdateRequestWithApproov(HttpRequestMessage request)` | The request processing that `ApproovMessageHandler` calls on a thread of the thread pool. Returns `ApproovUpdateResponse`. It is synchronous: a direct call blocks your thread until the token fetch ends. |
 | `ApproovService.VerifyServerTrust(HttpRequestMessage request, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors)` | A TLS certificate callback. It returns `false` if the platform reports a policy error, then checks the Approov pins. |
 | `ApproovService.VerifyPinning(HttpRequestMessage request, IReadOnlyList<X509Certificate2> chainCertificates)` | Checks the Approov pins for the request host against the certificates you give. Returns `true` before `Initialize` and in bypass mode. |
 

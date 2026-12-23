@@ -106,7 +106,13 @@ public class ApproovMessageHandler : DelegatingHandler
     private async Task<SentRequest> SendOnceWithApproovAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var update = ApproovService.UpdateRequestWithApproov(request);
+        // The token fetch can block for the time of a network request, so it does not run on the
+        // caller's thread, which can be the UI thread of the app. A token that is already
+        // cancelled stops the step before it starts. A step that has started is always awaited,
+        // because it changes the request.
+        var update = await Task.Run(
+            () => ApproovService.UpdateRequestWithApproov(request), cancellationToken)
+            .ConfigureAwait(false);
 
         switch (update.Decision)
         {

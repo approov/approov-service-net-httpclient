@@ -746,6 +746,78 @@ public class ApproovMessageHandlerTests : IDisposable
                 DSASignatureFormat.Rfc3279DerSequence));
     }
 
+    [Fact]
+    public async Task SendAsync_TokenFetchBlocked_ReturnsTheTaskToTheCallerAtOnce()
+    {
+        // An app that awaits a request in a UI event handler must not block its UI thread for
+        // the time of the token fetch.
+        ApproovService.Initialize("dummy-config");
+        ApproovService.ReleaseTokenFetch.Reset();
+        ApproovService.BlockTokenFetch = true;
+        var inner = new FakeHandler(HttpStatusCode.OK);
+        using var client = new HttpClient(
+            new ApproovMessageHandler(inner, automaticRedirectsAlreadyDisabled: true));
+
+        // The caller has its own thread, so that a call that blocks fails the test and does
+        // not hang it.
+        var call = Task.Factory.StartNew(() => client.GetAsync("https://example.com"),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            Task<HttpResponseMessage> response = await call.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(ApproovService.TokenFetchStarted.Wait(TimeSpan.FromSeconds(5)));
+            Assert.False(response.IsCompleted);
+            Assert.False(inner.Reached);
+
+            ApproovService.ReleaseTokenFetch.Set();
+            Assert.Equal(HttpStatusCode.OK,
+                (await response.WaitAsync(TimeSpan.FromSeconds(5))).StatusCode);
+            Assert.True(inner.Reached);
+        }
+        finally
+        {
+            ApproovService.ReleaseTokenFetch.Set();
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_TokenAlreadyCancelled_MakesNoFetch()
+    {
+        ApproovService.Initialize("dummy-config");
+        var inner = new FakeHandler(HttpStatusCode.OK);
+        using var invoker = new HttpMessageInvoker(
+            new ApproovMessageHandler(inner, automaticRedirectsAlreadyDisabled: true));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => invoker.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "https://example.com"),
+            new CancellationToken(canceled: true)));
+
+        Assert.Equal(0, ApproovService.FetchCallCount);
+        Assert.False(inner.Reached);
+    }
+
+    [Fact]
+    public async Task SendAsync_CancelledDuringARedirect_MakesNoFetchForTheTarget()
+    {
+        ApproovService.Initialize("dummy-config");
+        using var cancellation = new CancellationTokenSource();
+        var inner = new ScriptedHandler((request, hop) =>
+        {
+            cancellation.Cancel();
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://example.com/target");
+            return redirect;
+        });
+        using var invoker = new HttpMessageInvoker(
+            new ApproovMessageHandler(inner, automaticRedirectsAlreadyDisabled: true));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => invoker.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "https://example.com"), cancellation.Token));
+
+        Assert.Equal(1, ApproovService.FetchCallCount);
+        Assert.Single(inner.Sent);
+    }
+
     private sealed class FakeHandler : HttpMessageHandler
     {
         private readonly HttpStatusCode _status;
