@@ -1,10 +1,18 @@
+using System.Net;
 using System.Net.Http;
+using Approov.Util.HttpSfv;
 
 namespace Approov.Util.Sig;
 
 public interface IComponentProvider
 {
     string GetComponentValue(string identifier);
+
+    /// <summary>
+    /// The value of a component identifier with its parameters. A provider that does not
+    /// implement this method ignores the parameters.
+    /// </summary>
+    string GetComponentValue(StringItem identifier) => GetComponentValue(identifier.Value);
 }
 
 public class ApproovHttpMessageComponentProvider : IComponentProvider
@@ -13,6 +21,14 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
 
     public ApproovHttpMessageComponentProvider(HttpRequestMessage request)
         => _request = request;
+
+    public string GetComponentValue(StringItem identifier)
+    {
+        if (identifier.Value != "@query-param") return GetComponentValue(identifier.Value);
+        foreach (var (key, name) in identifier.Parameters)
+            if (key == "name") return GetQueryParam(name);
+        throw new InvalidOperationException("@query-param needs the name parameter");
+    }
 
     public string GetComponentValue(string identifier)
     {
@@ -65,6 +81,29 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         // is represented by a single '?'. .NET's Uri.Query already retains the leading '?'.
         string q = _request.RequestUri?.Query ?? "";
         return q.Length > 0 ? q : "?";
+    }
+
+    // RFC 9421 section 2.2.8: the name is the encoded name of the parameter. The value is decoded
+    // as application/x-www-form-urlencoded and percent-encoded again, with a space as %20. A
+    // parameter that occurs more than once cannot be covered, so the app covers @query instead.
+    private string GetQueryParam(string name)
+    {
+        string wanted = WebUtility.UrlDecode(name);
+        string? found = null;
+        foreach (string parameter in GetQuery()[1..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int equals = parameter.IndexOf('=');
+            string encodedName = equals < 0 ? parameter : parameter[..equals];
+            if (WebUtility.UrlDecode(encodedName) != wanted) continue;
+            if (found != null)
+                throw new InvalidOperationException($"Query parameter occurs more than once: {name}");
+            found = equals < 0 ? "" : parameter[(equals + 1)..];
+        }
+        if (found == null)
+            throw new InvalidOperationException($"Query parameter not found: {name}");
+        // The form encoding keeps "*" and encodes "~". EscapeDataString does the opposite.
+        return Uri.EscapeDataString(WebUtility.UrlDecode(found))
+            .Replace("%2A", "*").Replace("~", "%7E");
     }
 
     private string GetRequestTarget()

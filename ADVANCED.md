@@ -187,6 +187,14 @@ ApproovService.SetServiceMutator(
         .PutHostFactory("api.example.com", otherFactory));
 ```
 
+To cover one query parameter, add `@query-param` with the encoded name of the parameter:
+
+```csharp
+baseParams.AddComponentIdentifier(new StringItem("@query-param", new[] { ("name", "user_id") }));
+```
+
+The parameter must occur exactly once in the query. If it is absent or occurs more than once, the request goes out unsigned. Cover `@query` if a parameter can repeat.
+
 Signing is fail-open for operational failures. If one signature is not available, the request is signed with the other. If no signature is available, the request proceeds unsigned. The first missing signature is logged at warning level, and the first unsigned request at error level. After that, the package logs them at debug level. An unsupported algorithm, or a required body digest that cannot be made, fails the request with `InvalidOperationException`.
 
 `SetServiceMutator(null)` installs `IApproovServiceMutator.DEFAULT`, which does not sign.

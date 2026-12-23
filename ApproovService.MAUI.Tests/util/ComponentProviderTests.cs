@@ -1,4 +1,5 @@
 using System.Net.Http;
+using Approov.Util.HttpSfv;
 using Approov.Util.Sig;
 using Xunit;
 
@@ -89,6 +90,55 @@ public class ComponentProviderTests
         var provider = new ApproovHttpMessageComponentProvider(req);
         // RFC 9421 §2.2.7 represents an absent query as a single '?'.
         Assert.Equal("?", provider.GetComponentValue("@query"));
+    }
+
+    private static StringItem QueryParam(string name)
+        => new("@query-param", new[] { ("name", name) });
+
+    // RFC 9421 section 2.2.8: the value is decoded and then percent-encoded again, with a space
+    // as %20, and the name parameter is the encoded name.
+    [Theory]
+    [InlineData("?var=this%20is%20a%20big%0Amultiline%20value&bar=with+plus+whitespace", "var",
+        "this%20is%20a%20big%0Amultiline%20value")]
+    [InlineData("?bar=with+plus+whitespace", "bar", "with%20plus%20whitespace")]
+    [InlineData("?fa%C3%A7ade%22%3A%20=something", "fa%C3%A7ade%22%3A%20", "something")]
+    [InlineData("?a=1&b=x%3dy", "b", "x%3Dy")]
+    [InlineData("?a=x=y", "a", "x%3Dy")]
+    [InlineData("?a=~*-._!'()", "a", "%7E*-._%21%27%28%29")]
+    [InlineData("?a=100%", "a", "100%25")]
+    [InlineData("?a=%252A", "a", "%252A")]
+    [InlineData("?a=&b=1", "a", "")]
+    [InlineData("?a&b=1", "a", "")]
+    [InlineData("?a=1&A=2", "a", "1")]
+    [InlineData("?a=1#a=2", "a", "1")]
+    public void GetComponentValue_QueryParam_ReturnsTheEncodedValue(
+        string query, string name, string expected)
+    {
+        IComponentProvider provider = new ApproovHttpMessageComponentProvider(
+            MakeRequest("https://example.com/path" + query));
+        Assert.Equal(expected, provider.GetComponentValue(QueryParam(name)));
+    }
+
+    // A parameter that is absent, or that occurs more than once, has no single value to sign.
+    [Theory]
+    [InlineData("?b=1")]
+    [InlineData("")]
+    [InlineData("?a=1&a=2")]
+    [InlineData("?a=1&%61=1")]
+    public void GetComponentValue_QueryParam_WithoutASingleValue_Throws(string query)
+    {
+        IComponentProvider provider = new ApproovHttpMessageComponentProvider(
+            MakeRequest("https://example.com/path" + query));
+        Assert.Throws<InvalidOperationException>(() => provider.GetComponentValue(QueryParam("a")));
+    }
+
+    [Fact]
+    public void GetComponentValue_QueryParam_WithoutTheNameParameter_Throws()
+    {
+        IComponentProvider provider = new ApproovHttpMessageComponentProvider(
+            MakeRequest("https://example.com/path?a=1"));
+        Assert.Throws<InvalidOperationException>(
+            () => provider.GetComponentValue(new StringItem("@query-param")));
     }
 
     [Fact]

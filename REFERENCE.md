@@ -222,7 +222,7 @@ The helper types, in `Approov.Util.Sig` and `Approov.Util.HttpSfv`:
 |------|---------|
 | `SignatureParameters` | `AddComponentIdentifier(StringItem item)`, `AddParameter(string key, object value)`, `GetParameterValue(string key)`, `ToComponentValue()`, `GetParameters()` |
 | `SignatureBaseBuilder` | `Build(SignatureParameters signatureParams, IComponentProvider provider)` returns the signature base. `BuildSignatureParamsValue(SignatureParameters signatureParams)` returns the `@signature-params` value. |
-| `IComponentProvider` | `GetComponentValue(string identifier)` |
+| `IComponentProvider` | `GetComponentValue(string identifier)`, `GetComponentValue(StringItem identifier)`. The second overload gets the parameters of the component. Its default implementation ignores them. |
 | `ApproovHttpMessageComponentProvider` | The `IComponentProvider` for an `HttpRequestMessage`: `ApproovHttpMessageComponentProvider(HttpRequestMessage request)`. |
 | `StringItem` | A structured field string item: `Value`, `Parameters`, `StringItem(string value)`, `StringItem(string value, IEnumerable<(string Key, string Value)> parameters)`. |
 | `SFV` | `SerializeStringItem`, `SerializeBareItem`, `SerializeInnerList`, and two `SerializeDictionary` overloads. |
