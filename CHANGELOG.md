@@ -15,6 +15,7 @@ See MIGRATION.md.
 - `SignatureParametersFactory.SetUseInstallAndAccountMessageSigning()`. The request gets one
   `Signature` and one `Signature-Input` dictionary with a member for each signature.
 - `SignatureParametersFactory.GetAlgorithms()`.
+- A signature can cover `@query-param`, for a query parameter that occurs once.
 - The common interface names: `SetTokenHeader`, `GetTokenHeader`, `GetTokenPrefix`,
   `SetTraceIDHeader`, `GetTraceIDHeader`, `GetUseApproovStatusIfNoToken`,
   `IsApproovServiceEnabled` and `IsApproovProtectionEnabled`.
@@ -86,25 +87,23 @@ See MIGRATION.md.
 - Pin wildcard matching. Approov API domains never contain wildcards.
 
 ### Security
-- **A pin matches only a certificate on the signed path from the server certificate.** The
-  pin check used every certificate the platform passed, including the certificates the peer
-  sent in `ChainPolicy.ExtraStore` that are not on the validated path. A peer with a
-  certificate the OS trusts for the host could append the real server's certificate and pass
-  the pin check. The layer now follows the path from the leaf, and each issuer must sign the
-  certificate below it. The path stops only at a certificate that signs itself, so a CA
-  certificate from a key change, with the same subject and issuer names, does not end it. This affected the Android and `SocketsHttpHandler` paths, and 3.5.x.
-  The iOS path pins the chain that `SecTrust` evaluated and was not affected.
-- **A substituted secret no longer reaches another origin when a handler appended a field to
-  its header.** Stripping compared the whole header value with the installed value, so an
-  extra field kept the secret in place. Each field is now compared, the installed field is
-  replaced by the app's placeholder, and the other fields are kept.
+- A pin matches only a certificate on the validated path from the server certificate.
+- On a redirect to another origin, each substituted header gets the app's placeholder back, also
+  when another handler added a field to that header. The added field is kept.
 
 ### Fixed
-- **A pin change reaches pooled connections.** The pins were read at each TLS handshake, but a
-  kept-alive connection that was checked against the old pins stayed in use. When the pin set
-  changes, the handler from the parameterless constructor now sends new requests through a new
-  transport. The new transport uses the cookie container of the first one, so the cookies stay.
-  A caller-supplied handler keeps its connections, and the layer logs a warning.
+- `ApproovMessageHandler` fetches the token on the thread pool. A request does not block the thread
+  that sends it, and a request that is already cancelled makes no fetch. The mutator hooks run on
+  the thread pool too.
+- `@target-uri` has no user information.
+- A signature covers each component once, also when the token header is `Authorization`.
+- A header value is signed as it is sent. The products of a `User-Agent` have a space between them,
+  and the value has no whitespace at its start or end.
+- `@target-uri` and `@authority` have an internationalized host in punycode.
+- **A pin change reaches pooled connections.** When the pin set changes, the handler from the
+  parameterless constructor sends new requests through a new transport. The new transport uses the
+  cookie container of the first one, so the cookies stay. A caller-supplied handler keeps its
+  connections, and the layer logs a warning.
 - **Initialization no longer fails if setting the version user property fails.** The SDK
   accepted the configuration first, so the error left the layer uninitialized, and every retry
   failed the same way. The error is now logged.
