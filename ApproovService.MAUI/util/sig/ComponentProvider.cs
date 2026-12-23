@@ -66,24 +66,32 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         return query.Length > 0 ? path + query : path;
     }
 
+    // RFC 9421 section 2.1: the value of the header as the stack writes it, with the whitespace
+    // at the start and at the end removed.
     private string GetHeaderValue(string header)
     {
-        if (TryGetValues(_request.Headers, header, out var values))
-            return string.Join(", ", values);
-        if (_request.Content != null
-            && TryGetValues(_request.Content.Headers, header, out var contentValues))
-            return string.Join(", ", contentValues);
+        if (TryGetValue(_request.Headers, header, out string value)
+            || (_request.Content != null
+                && TryGetValue(_request.Content.Headers, header, out value)))
+            return value.Trim(' ', '\t');
         throw new InvalidOperationException($"Header not found: {header}");
     }
 
-    private static bool TryGetValues(System.Net.Http.Headers.HttpHeaders headers,
-        string name, out IEnumerable<string> values)
+    private static bool TryGetValue(System.Net.Http.Headers.HttpHeaders headers,
+        string name, out string value)
     {
-        try { return headers.TryGetValues(name, out values!); }
-        catch (InvalidOperationException)
+        value = "";
+        try
         {
-            values = Array.Empty<string>();
-            return false;
+            // This call parses the values and stores the result, which is what the stack then
+            // sends. NonValidated joins them with the separator of the header: a space for the
+            // products of a User-Agent, and ", " for most headers.
+            if (!headers.TryGetValues(name, out _)
+                || !headers.NonValidated.TryGetValues(name, out var values))
+                return false;
+            value = values.ToString();
+            return true;
         }
+        catch (InvalidOperationException) { return false; }
     }
 }
