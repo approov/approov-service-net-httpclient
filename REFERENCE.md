@@ -233,7 +233,7 @@ The signatures:
 * **account**: `alg="hmac-sha256"`. The SDK's base64 HMAC is used directly.
 * With both selected, the request has one `Signature` and one `Signature-Input` header, with one member for each signature over the same components.
 
-The signer signs only a request that carries the token header. The `created` and `expires` times use the server-adjusted time while protection is on. `@target-uri` comes from `Uri.AbsoluteUri`, which leaves out the fragment and a default port.
+The signer signs only a request that carries the token header. The `created` and `expires` times use the server-adjusted time while protection is on. `@target-uri` is the URL as it is sent. It has no user information, no fragment and no default port.
 
 The failure rules:
 

@@ -162,7 +162,7 @@ ApproovService.SetServiceMutator(new ApproovDefaultMessageSigning()
 
 The default factory covers `@method`, `@target-uri`, the token header and the trace header. It also covers `Authorization` and `Content-Type` when the request has them, and `Content-Length` when the content has a known length and the request is not chunked. It adds `created` and an `expires` 15 seconds later. The `created` and `expires` times use the Approov server time.
 
-Do not write a default port, for example `:443` for https, in a request URL. The package signs `@target-uri` from `Uri.AbsoluteUri`, which leaves out a default port and the fragment. A backend that rebuilds the URL in another form cannot check the signature.
+Do not write a default port, for example `:443` for https, in a request URL. The package signs `@target-uri` as the URL is sent, with no default port, no user information and no fragment. A backend that rebuilds the URL in another form cannot check the signature.
 
 Customize what is covered with a `SignatureParametersFactory`, and vary it per host:
 

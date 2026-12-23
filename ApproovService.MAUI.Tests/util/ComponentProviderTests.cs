@@ -42,6 +42,22 @@ public class ComponentProviderTests
         Assert.Equal("example.com", provider.GetComponentValue("@authority"));
     }
 
+    // The stack never sends the user information, so @target-uri does not carry it. An "@" in
+    // the path or the query stays.
+    [Theory]
+    [InlineData("https://user:pw@example.com/x", "https://example.com/x")]
+    [InlineData("https://user@example.com:8443/x?a=1#f", "https://example.com:8443/x?a=1")]
+    [InlineData("https://u:p%40q@example.com/a@b?e=x@y", "https://example.com/a@b?e=x@y")]
+    [InlineData("https://example.com/a@b?e=x@y#f@g", "https://example.com/a@b?e=x@y")]
+    [InlineData("https://user:pw@example.com", "https://example.com/")]
+    [InlineData("https://user:pw@example.com?e=x@y", "https://example.com/?e=x@y")]
+    [InlineData("https://user:pw@[2001:db8::1]:8443/x", "https://[2001:db8::1]:8443/x")]
+    public void GetComponentValue_TargetUri_DropsTheUserInformation(string url, string signed)
+    {
+        var provider = new ApproovHttpMessageComponentProvider(MakeRequest(url));
+        Assert.Equal(signed, provider.GetComponentValue("@target-uri"));
+    }
+
     [Fact]
     public void GetComponentValue_Query_RetainsLeadingQuestionMark()
     {

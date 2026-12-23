@@ -21,7 +21,7 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
             "@method" => _request.Method.Method,
             "@target-uri" => GetTargetUri(),
             "@path" => _request.RequestUri?.AbsolutePath ?? "/",
-            "@authority" => _request.RequestUri?.Authority ?? "",
+            "@authority" => GetAuthority(),
             "@scheme" => _request.RequestUri?.Scheme ?? "",
             "@query" => GetQuery(),
             "@request-target" => GetRequestTarget(),
@@ -33,14 +33,23 @@ public class ApproovHttpMessageComponentProvider : IComponentProvider
         };
     }
 
-    // RFC 9421 section 2.2.2: the target URI as the stack sends it. A fragment is never sent,
-    // so it is not signed; AbsoluteUri already leaves out a default port.
+    // RFC 9421 section 2.2.2: the target URI as the stack sends it. The stack never sends the
+    // user information or the fragment, so they are not signed. An "@" in the path or the query
+    // stays. AbsoluteUri already leaves out a default port.
     private string GetTargetUri()
     {
         string uri = _request.RequestUri?.AbsoluteUri ?? "";
         int hash = uri.IndexOf('#');
-        return hash < 0 ? uri : uri[..hash];
+        if (hash >= 0) uri = uri[..hash];
+        int schemeEnd = uri.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0) return uri;
+        int authorityStart = schemeEnd + 3;
+        int authorityEnd = uri.IndexOfAny(new[] { '/', '?' }, authorityStart);
+        if (authorityEnd < 0) authorityEnd = uri.Length;
+        return uri[..authorityStart] + GetAuthority() + uri[authorityEnd..];
     }
+
+    private string GetAuthority() => _request.RequestUri?.Authority ?? "";
 
     private string GetQuery()
     {
