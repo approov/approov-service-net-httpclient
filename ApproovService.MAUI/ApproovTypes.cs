@@ -6,11 +6,16 @@ public enum ApproovLogLevel { Off = 0, Error = 1, Warning = 2, Info = 3, Debug =
 
 public enum ApproovFetchDecision { ShouldProceed, ShouldRetry, ShouldFail, ShouldIgnore }
 
+// The Approov SDK 3.7.0 status set. The numeric values are this layer's own and are kept
+// from 3.5.5. StatusToString gives the SDK name of each status, which is what the layer
+// writes into a header or a secure string placeholder.
 public enum ApproovTokenFetchStatus
 {
     Success = 0, NoNetwork = 1, MitmDetected = 2, PoorNetwork = 3,
     Disabled = 4, UnknownKey = 5, Rejected = 6, UnknownUrl = 7,
-    UnprotectedUrl = 8, NoApproovService = 9, BadPayload = 10, InternalError = 11
+    UnprotectedUrl = 8, NoApproovService = 9, BadPayload = 10, InternalError = 11,
+    BadUrl = 12, BadKey = 13, NotInitialized = 14, NoNetworkPermission = 15,
+    MissingLibDependency = 16
 }
 
 public interface IApproovTokenFetchResult
@@ -89,6 +94,7 @@ public class ApproovException : Exception
 public class InitializationFailureException : ApproovException
 {
     public InitializationFailureException(string message) : base(message) { }
+    public InitializationFailureException(string message, Exception inner) : base(message, inner) { }
 }
 
 public class ConfigurationFailureException : ApproovException

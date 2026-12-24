@@ -11,10 +11,10 @@ target.
 |---|---|
 | File | `approov.aar` |
 | Location | `libs/approov.aar` (this directory) |
-| Referenced by | `ApproovService.MAUI/ApproovService.MAUI.csproj` — `<AndroidLibrary Include="../libs/approov.aar" />` |
-| SDK version this service layer was tested against | **3.5.3** |
+| Referenced by | `ApproovService.MAUI/ApproovService.MAUI.csproj`: `<AndroidLibrary Include="../libs/approov.aar" />` |
+| SDK version this service layer is built against | **3.7.0** |
 
-The file name and location are what the build expects — do not rename it or move it.
+The file name and location are what the build expects. Do not rename it or move it.
 
 ## How to obtain it
 
@@ -41,8 +41,9 @@ approov sdk -getLibrary libs/approov.aar -libraryID <id>  # fetch a specific SDK
 unzip -p libs/approov.aar AndroidManifest.xml | grep versionName
 ```
 
-Expect `android:versionName="3.5.3"` to match the tested version above. A different version
-is likely to work, but only 3.5.3 has been tested with this service layer — if you use
+Expect `android:versionName="3.7.0"` to match the version above. Service layer 3.7.1 calls
+`getServerAdjustedCurrentTimeMS` and `setInstallAttrsInToken`, which the SDK has from 3.7.0. Only
+3.7.0 is tested with this service layer. If you use
 another version and see a behavioural difference, mention the version when reporting it.
 
 ## Why the binary is not committed

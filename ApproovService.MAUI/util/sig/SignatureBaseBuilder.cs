@@ -16,7 +16,7 @@ public static class SignatureBaseBuilder
         {
             sb.Append(SFV.SerializeStringItem(item));
             sb.Append(": ");
-            sb.Append(provider.GetComponentValue(item.Value));
+            sb.Append(provider.GetComponentValue(item));
             sb.Append('\n');
         }
 

@@ -125,6 +125,16 @@ namespace ApproovSDK
         [Export("setDataHashInToken:")]
         void SetDataHashInToken(string data);
 
+        // +(void)setInstallAttrsInToken:(nonnull NSString *)installAttrs;
+        [Static]
+        [Export("setInstallAttrsInToken:")]
+        void SetInstallAttrsInToken(string installAttrs);
+
+        // +(int64_t)getServerAdjustedCurrentTimeMS;
+        [Static]
+        [Export("getServerAdjustedCurrentTimeMS")]
+        long GetServerAdjustedCurrentTimeMS();
+
         // +(NSData * _Nullable)getIntegrityMeasurementProof:(NSData * _Nonnull)nonce :(NSData * _Nonnull)measurementConfig;
         [Static]
         [Export("getIntegrityMeasurementProof::")]

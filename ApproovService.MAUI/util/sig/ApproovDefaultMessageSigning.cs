@@ -1,10 +1,11 @@
 // ApproovService.MAUI/util/sig/ApproovDefaultMessageSigning.cs
 //
-// HTTP message signing mirroring approov-service-retrofit's ApproovDefaultMessageSigning.
-// It is registered as the Approov service mutator; it adds RFC 9421 Signature /
-// Signature-Input headers to any request that already carries an Approov token.
+// HTTP message signing mirroring approov-service-okhttp's ApproovDefaultMessageSigning.
+// It is off until the app installs it as the service mutator; it then adds RFC 9421
+// Signature / Signature-Input headers to any request that carries the Approov token header.
 //
-// Two signing modes are supported, selected per request by the SignatureParametersFactory:
+// Two signatures are supported, selected per request by the SignatureParametersFactory, one
+// or both (SetUseInstallAndAccountMessageSigning), as members of the same dictionaries:
 //   * install signing  -> alg "ecdsa-p256-sha256", signature id "install".
 //                         The SDK returns a base64 ASN.1 DER ES256 signature which is
 //                         decoded to the raw R||S (64 byte) form required by RFC 9421 §3.3.4.
@@ -35,9 +36,65 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
     private const string UNSUPPORTED_ALGORITHM_ERROR = "Unsupported algorithm identifier: ";
     // Marker set on Exception.Data to flag a deliberate fail-CLOSED signing error
     // (required body digest could not be produced, or an unsupported algorithm) so the
-    // handler can distinguish it from operational fail-OPEN failures without matching on
+    // layer can distinguish it from operational fail-OPEN failures without matching on
     // exception message text, which is brittle across refactors.
-    private const string FAIL_CLOSED_MARKER = "ApproovSigningFailClosed";
+    private const string FAIL_CLOSED_MARKER = Approov.ApproovService.FailClosedMarker;
+
+    // the mutator whose decisions the signer makes, or null for the CLOSE_FAILURE decisions
+    private readonly IApproovServiceMutator? _decisions;
+
+    // 1 once a missing install signature, a missing account signature, and a request left
+    // unsigned have been logged at a visible level; after that they are logged at debug level
+    private static int _installMissingLogged;
+    private static int _accountMissingLogged;
+    private static int _unsignedLogged;
+
+    internal static void ResetMissingSignatureLogsForTesting()
+    {
+        _installMissingLogged = 0;
+        _accountMissingLogged = 0;
+        _unsignedLogged = 0;
+    }
+
+    /// <summary>
+    /// A signer that makes the CLOSE_FAILURE decisions and has no factory until one is set.
+    /// </summary>
+    public ApproovDefaultMessageSigning() { }
+
+    // a signer that makes the decisions of another mutator; apps use Combined
+    internal ApproovDefaultMessageSigning(IApproovServiceMutator decisions)
+        => _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
+
+    /// <summary>
+    /// A new signer whose default factory selects both the install and the account signature,
+    /// and whose decision hooks are those of <paramref name="decisions"/>. The processed request
+    /// hook of the decisions runs before the signer signs, so the signature covers its changes.
+    /// </summary>
+    public static ApproovDefaultMessageSigning Combined(IApproovServiceMutator decisions)
+        => new ApproovDefaultMessageSigning(decisions).SetDefaultFactory(
+            GenerateDefaultSignatureParametersFactory().SetUseInstallAndAccountMessageSigning());
+
+    /// <summary>
+    /// A new signer that selects both signatures and makes the
+    /// <see cref="IApproovServiceMutator.DEFAULT"/> decisions. See <see cref="Combined(IApproovServiceMutator)"/>.
+    /// </summary>
+    public static ApproovDefaultMessageSigning Combined() => Combined(IApproovServiceMutator.DEFAULT);
+
+    public override string ToString()
+        => _decisions == null ? "ApproovDefaultMessageSigning" : $"ApproovDefaultMessageSigning({_decisions})";
+
+    // logs that a request proceeds unsigned: an error the first time in the process, then debug
+    private static void LogUnsigned(string line)
+    {
+        if (Approov.ApproovService.IsLogEnabled(Approov.ApproovLogLevel.Error)
+            && Interlocked.Exchange(ref _unsignedLogged, 1) == 0)
+            Approov.ApproovService.Log(Approov.ApproovLogLevel.Error, line);
+        else
+            Approov.ApproovService.Log(Approov.ApproovLogLevel.Debug, line);
+    }
+
+    // the factory for a host with no factory of its own, or null
+    internal SignatureParametersFactory? DefaultFactory => _defaultFactory;
 
     public ApproovDefaultMessageSigning SetDefaultFactory(SignatureParametersFactory factory)
     {
@@ -55,7 +112,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
         => _hostFactories.TryGetValue(host, out var f) ? f : _defaultFactory;
 
     // ---- IApproovServiceMutator: delegate everything except the signing step ----
-    private static IApproovServiceMutator Base => ApproovServiceMutatorDefault.Shared;
+    private IApproovServiceMutator Base => _decisions ?? IApproovServiceMutator.CLOSE_FAILURE;
     public virtual void HandlePrecheckResult(IApproovTokenFetchResult r)
         => Base.HandlePrecheckResult(r);
     public virtual void HandleFetchTokenResult(IApproovTokenFetchResult r)
@@ -80,13 +137,26 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
         => Base.HandlePinningShouldProcessRequest(req);
 
     /// <summary>
-    /// Adds message signature headers to a request that has passed through the Approov
-    /// interceptor. Only requests that carry an Approov token and that have a configured
-    /// factory are signed.
+    /// Signs a request that carries the Approov token header with the signatures configured
+    /// for its host. The processed request hook of the decisions runs first. Any failure other
+    /// than a configuration error leaves the request unsigned (fail open).
     /// </summary>
     public virtual HttpRequestMessage HandleInterceptorProcessedRequest(
         HttpRequestMessage request, ApproovRequestMutations changes)
     {
+        // read first, because the hook can return a new request without the option
+        WireFormat format = WireFormats.Of(request);
+
+        // the decisions make their changes before signing, so the signature covers them
+        if (_decisions != null)
+        {
+            var processed = _decisions.HandleInterceptorProcessedRequest(request, changes);
+            // a null result is a failure of the hook: the pipeline reports it, as it does
+            // for a mutator that is not combined
+            if (processed == null) return null!;
+            request = processed;
+        }
+
         if (changes?.TokenHeaderKey == null)
             return request; // no Approov token was added, so nothing to sign
 
@@ -98,52 +168,57 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
 
         try
         {
-            SignatureParameters sigParams = factory.BuildSignatureParameters(request, changes);
-
-            var provider = new ApproovHttpMessageComponentProvider(request);
-            string message = SignatureBaseBuilder.Build(sigParams, provider);
-            // WARNING: never log `message` in production - it contains the Approov token.
-
-            string alg = sigParams.GetParameterValue("alg") as string
-                ?? throw new InvalidOperationException(
-                    "Signature parameters are missing the alg parameter");
-
-            string sigId;
-            byte[] signature;
-            switch (alg)
+            SignatureParameters baseParams = factory.BuildSignatureParameters(request, changes);
+            var provider = new ApproovHttpMessageComponentProvider(request, format);
+            IReadOnlyList<string> algs = factory.GetAlgorithms();
+            if (algs.Count == 0)
             {
-                case ALG_ES256:
-                {
-                    sigId = "install";
-                    string? base64 = Approov.ApproovService.GetInstallMessageSignature(message);
-                    if (string.IsNullOrEmpty(base64))
-                        return FailOpen(request, "no install signature available");
-                    // The SDK returns base64 ASN.1 DER; RFC 9421 §3.3.4 requires raw R||S.
-                    signature = DerEcdsaToRaw(Convert.FromBase64String(base64));
-                    break;
-                }
-                case ALG_HS256:
-                {
-                    sigId = "account";
-                    string? base64 = Approov.ApproovService.GetAccountMessageSignature(message);
-                    if (string.IsNullOrEmpty(base64))
-                        return FailOpen(request, "no account signature available");
-                    signature = Convert.FromBase64String(base64);
-                    break;
-                }
-                default:
+                LogUnsigned("message signing failed; proceeding unsigned (no algorithm enabled)");
+                return RemoveSignatureHeaders(request);
+            }
+            foreach (string alg in algs)
+                if (alg != ALG_ES256 && alg != ALG_HS256)
                     throw new InvalidOperationException(UNSUPPORTED_ALGORITHM_ERROR + alg)
                         { Data = { [FAIL_CLOSED_MARKER] = true } };
+
+            var signatures = new List<string>();
+            var inputs = new List<string>();
+            var missing = new List<(string SigId, string Reason)>();
+            foreach (string alg in algs)
+            {
+                SignatureParameters sigParams = WithAlgorithm(baseParams, alg);
+                // WARNING: never log the message - it contains the Approov token.
+                string message = SignatureBaseBuilder.Build(sigParams, provider);
+                string sigId = alg == ALG_ES256 ? "install" : "account";
+                byte[]? signature = alg == ALG_ES256
+                    ? InstallSignature(message, missing)
+                    : AccountSignature(message, missing);
+                if (signature == null) continue;
+                signatures.Add(SFV.SerializeDictionary(sigId, signature));
+                inputs.Add($"{sigId}={SignatureBaseBuilder.BuildSignatureParamsValue(sigParams)}");
             }
 
-            string sigHeader = SFV.SerializeDictionary(sigId, signature);
-            string sigInputHeader =
-                $"{sigId}={SignatureBaseBuilder.BuildSignatureParamsValue(sigParams)}";
+            if (signatures.Count == 0)
+            {
+                LogUnsigned("message signing failed; proceeding unsigned ("
+                    + string.Join(", ", missing.Select(m => $"{m.SigId} signature {m.Reason}")) + ")");
+                return RemoveSignatureHeaders(request);
+            }
+            foreach (var (sigId, reason) in missing)
+            {
+                string line = $"message signing: {sigId} signature {reason}, signed without it";
+                bool first = Approov.ApproovService.IsLogEnabled(Approov.ApproovLogLevel.Warning)
+                    && (sigId == "install"
+                        ? Interlocked.Exchange(ref _installMissingLogged, 1)
+                        : Interlocked.Exchange(ref _accountMissingLogged, 1)) == 0;
+                Approov.ApproovService.Log(
+                    first ? Approov.ApproovLogLevel.Warning : Approov.ApproovLogLevel.Debug, line);
+            }
 
             request.Headers.Remove("Signature");
             request.Headers.Remove("Signature-Input");
-            request.Headers.TryAddWithoutValidation("Signature-Input", sigInputHeader);
-            request.Headers.TryAddWithoutValidation("Signature", sigHeader);
+            request.Headers.TryAddWithoutValidation("Signature-Input", string.Join(", ", inputs));
+            request.Headers.TryAddWithoutValidation("Signature", string.Join(", ", signatures));
             return request;
         }
         catch (InvalidOperationException exception)
@@ -157,16 +232,51 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
         {
             // Signing is enforced by the backend. Operational SDK, encoding and
             // serialization failures must not prevent the request from being sent.
-            return FailOpen(request, $"{exception.GetType().Name}");
+            LogUnsigned($"message signing failed; proceeding unsigned ({exception.GetType().Name})");
+            return RemoveSignatureHeaders(request);
         }
     }
 
-    private static HttpRequestMessage FailOpen(HttpRequestMessage request, string reason)
+    // the parameters with the alg parameter set to one algorithm, in the same position
+    private static SignatureParameters WithAlgorithm(SignatureParameters source, string alg)
+    {
+        var copy = new SignatureParameters();
+        foreach (var component in source.ToComponentValue())
+            copy.AddComponentIdentifier(component);
+        foreach (var (key, value) in source.GetParameters())
+            copy.AddParameter(key, key == "alg" ? alg : value);
+        if (copy.GetParameterValue("alg") == null) copy.AddParameter("alg", alg);
+        return copy;
+    }
+
+    private static byte[]? InstallSignature(string message, List<(string, string)> missing)
+    {
+        string? base64;
+        try { base64 = Approov.ApproovService.SignerInstallSignature(message); }
+        catch (Exception e) { missing.Add(("install", "unavailable: " + e.GetType().Name)); return null; }
+        if (string.IsNullOrEmpty(base64)) { missing.Add(("install", "unavailable")); return null; }
+        try
+        {
+            // The SDK returns base64 ASN.1 DER; RFC 9421 section 3.3.4 requires raw R||S.
+            return DerEcdsaToRaw(Convert.FromBase64String(base64));
+        }
+        catch (Exception e) { missing.Add(("install", "not ASN.1 DER ES256: " + e.GetType().Name)); return null; }
+    }
+
+    private static byte[]? AccountSignature(string message, List<(string, string)> missing)
+    {
+        string? base64;
+        try { base64 = Approov.ApproovService.SignerAccountSignature(message); }
+        catch (Exception e) { missing.Add(("account", "unavailable: " + e.GetType().Name)); return null; }
+        if (string.IsNullOrEmpty(base64)) { missing.Add(("account", "unavailable")); return null; }
+        try { return Convert.FromBase64String(base64); }
+        catch (Exception e) { missing.Add(("account", "not base64: " + e.GetType().Name)); return null; }
+    }
+
+    private static HttpRequestMessage RemoveSignatureHeaders(HttpRequestMessage request)
     {
         request.Headers.Remove("Signature");
         request.Headers.Remove("Signature-Input");
-        Approov.ApproovService.Log(Approov.ApproovLogLevel.Error,
-            $"message signing failed; proceeding unsigned ({reason})");
         return request;
     }
 
@@ -197,7 +307,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
     }
 
     /// <summary>
-    /// The default factory mirrors approov-service-retrofit: install signing over
+    /// The default factory mirrors approov-service-okhttp: install signing over
     /// @method, @target-uri and the Approov token header, with created and a 15 second
     /// expiry, plus optional Authorization / Content-Length / Content-Type and a body digest.
     /// </summary>
@@ -226,7 +336,7 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
         private SignatureParameters? _baseParameters;
         private string? _bodyDigestAlgorithm;
         private bool _bodyDigestRequired;
-        private bool _useAccountMessageSigning;
+        private string[] _algorithms = { ALG_ES256 };
         private bool _addCreated;
         private long _expiresLifetime;
         private bool _addApproovTokenHeader;
@@ -236,9 +346,10 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
 #if APPROOV_TESTING
         // Test seam so created/expires are deterministic in unit tests. Compiled only when
         // APPROOV_TESTING is defined, which the test project does and no shipped build does.
-        internal Func<long> NowSeconds { get; set; } = () => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        internal Func<long> NowSeconds { get; set; } = () => Approov.ApproovService.SignatureTimeMillis() / 1000;
 #else
-        private static long NowSeconds() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // The created and expires times follow the Approov servers' clock.
+        private static long NowSeconds() => Approov.ApproovService.SignatureTimeMillis() / 1000;
 #endif
 
         public SignatureParametersFactory SetBaseParameters(SignatureParameters baseParameters)
@@ -258,8 +369,23 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
             return this;
         }
 
-        public SignatureParametersFactory SetUseInstallMessageSigning() { _useAccountMessageSigning = false; return this; }
-        public SignatureParametersFactory SetUseAccountMessageSigning() { _useAccountMessageSigning = true; return this; }
+        /// <summary>Selects the install signature only (the default).</summary>
+        public SignatureParametersFactory SetUseInstallMessageSigning() { _algorithms = new[] { ALG_ES256 }; return this; }
+        /// <summary>Selects the account signature only.</summary>
+        public SignatureParametersFactory SetUseAccountMessageSigning() { _algorithms = new[] { ALG_HS256 }; return this; }
+        /// <summary>
+        /// Selects both signatures, as two members of the same Signature and Signature-Input
+        /// dictionaries over the same components. If one cannot be produced, the request is
+        /// signed with the other.
+        /// </summary>
+        public SignatureParametersFactory SetUseInstallAndAccountMessageSigning()
+        {
+            _algorithms = new[] { ALG_ES256, ALG_HS256 };
+            return this;
+        }
+
+        /// <summary>The selected signature algorithms, install first.</summary>
+        public IReadOnlyList<string> GetAlgorithms() => _algorithms;
         public SignatureParametersFactory SetAddCreated(bool addCreated) { _addCreated = addCreated; return this; }
         public SignatureParametersFactory SetExpiresLifetime(long seconds) { _expiresLifetime = seconds; return this; }
         public SignatureParametersFactory SetAddApproovTokenHeader(bool v) { _addApproovTokenHeader = v; return this; }
@@ -285,7 +411,8 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
             }
 
             // algorithm - inserted before created/expires to match the reference ordering
-            p.AddParameter("alg", _useAccountMessageSigning ? ALG_HS256 : ALG_ES256);
+            // the first selected algorithm; the signer sets each algorithm in turn
+            p.AddParameter("alg", _algorithms.Length > 0 ? _algorithms[0] : ALG_ES256);
 
             if (_addCreated || _expiresLifetime > 0)
             {
@@ -349,6 +476,13 @@ public class ApproovDefaultMessageSigning : IApproovServiceMutator
 
         private static bool HasHeader(HttpRequestMessage request, string name)
         {
+            // Content-Length is computed on first read of ContentLength and is not in the
+            // header collection before that. Reading it here stores it, so the signed value
+            // is the value the stack sends.
+            // A chunked request sends no Content-Length, so it is not signed then.
+            if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                return request.Headers.TransferEncodingChunked != true
+                    && request.Content?.Headers.ContentLength != null;
             // Content-Length / Content-Type live on HttpContent; calling Contains for them
             // on the request-header collection throws "Misused header name", so guard both.
             if (TryContains(request.Headers, name)) return true;

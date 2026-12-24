@@ -60,12 +60,13 @@ public class ApproovServiceInitTests : IDisposable
     }
 
     [Fact]
-    public void Initialize_DefaultsToTraceHeaderAndMessageSigningMutator()
+    public void Initialize_DefaultsToTraceHeaderAndDefaultMutator()
     {
+        // message signing is off until the app installs a signer
         ApproovService.Initialize("dummy-config");
 
-        Assert.Equal("Approov-TraceID", ApproovService.GetApproovTraceIDHeader());
-        Assert.IsType<ApproovDefaultMessageSigning>(ApproovService.GetServiceMutator());
+        Assert.Equal("Approov-TraceID", ApproovService.GetTraceIDHeader());
+        Assert.Same(IApproovServiceMutator.DEFAULT, ApproovService.GetServiceMutator());
     }
 
     [Fact]
@@ -89,7 +90,7 @@ public class ApproovServiceInitTests : IDisposable
     {
         ApproovService.SetServiceMutator(new NoOpMutator());
         ApproovService.SetServiceMutator(null);
-        Assert.IsType<ApproovDefaultMessageSigning>(ApproovService.GetServiceMutator());
+        Assert.Same(IApproovServiceMutator.DEFAULT, ApproovService.GetServiceMutator());
     }
 
     private sealed class NoOpMutator : IApproovServiceMutator

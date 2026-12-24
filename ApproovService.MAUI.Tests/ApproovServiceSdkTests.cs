@@ -18,49 +18,23 @@ public class ApproovServiceSdkTests : IDisposable
         ApproovService.ResetForTesting();
     }
 
-    [Fact]
-    public void Precheck_NotInitialized_Throws()
+#pragma warning disable CS0618 // Precheck is deprecated; these tests cover its 3.7 behavior
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("dummy-config")]
+    public void Precheck_IsDeprecated_MakesNoFetchAndWarnsOnce(string? config)
     {
-        Assert.Throws<InitializationFailureException>(() => ApproovService.Precheck());
-    }
-
-    [Fact]
-    public void Precheck_BypassMode_ThrowsPermanentExceptionWithoutSdkCall()
-    {
-        ApproovService.Initialize("");
-        Assert.Throws<PermanentException>(() => ApproovService.Precheck());
-        Assert.Equal(0, ApproovService.FetchCallCount);
-        Assert.Equal(0, ApproovService.SecureStringCallCount);
-    }
-
-    [Fact]
-    public void Precheck_Initialized_FetchesDummySecureStringKey()
-    {
-        ApproovService.Initialize("dummy-config");
-        ApproovService.NextSecureStringResult = new StubTokenFetchResult
-            { Status = ApproovTokenFetchStatus.UnknownKey };
+        // Precheck makes no Approov fetch in any state, logs one deprecation
+        // warning per process and returns without an exception.
+        if (config != null) ApproovService.Initialize(config);
+        ApproovService.Precheck();
         ApproovService.Precheck();
         Assert.Equal(0, ApproovService.FetchCallCount);
-        Assert.Equal(1, ApproovService.SecureStringCallCount);
-        Assert.Equal("precheck-dummy-key", ApproovService.LastSecureStringKey);
-        Assert.Null(ApproovService.LastSecureStringNewDef);
+        Assert.Equal(0, ApproovService.SecureStringCallCount);
+        Assert.Single(ApproovService.LogLines, l => l.Contains("[Warning]") && l.Contains("Precheck is deprecated"));
     }
-
-    [Fact]
-    public void Precheck_Rejected_ThrowsRejectionException()
-    {
-        ApproovService.Initialize("dummy-config");
-        ApproovService.NextSecureStringResult = new StubTokenFetchResult
-        {
-            Status = ApproovTokenFetchStatus.Rejected,
-            ARC = "ARC-123",
-            RejectionReasons = "rooted"
-        };
-
-        var ex = Assert.Throws<RejectionException>(() => ApproovService.Precheck());
-        Assert.Equal("ARC-123", ex.ARC);
-        Assert.Equal("rooted", ex.RejectionReasons);
-    }
+#pragma warning restore CS0618
 
     [Fact]
     public void FetchApproovToken_NotInitialized_Throws()
@@ -203,5 +177,33 @@ public class ApproovServiceSdkTests : IDisposable
             ApproovService.GetInstallMessageSignature("message"));
         Assert.Equal(1, ApproovService.InstallSignatureCallCount);
         Assert.Equal("message", ApproovService.LastInstallSignatureMessage);
+    }
+
+    public static TheoryData<string, Action> DirectCalls => new()
+    {
+        { "GetServerAdjustedCurrentTimeMS", () => ApproovService.GetServerAdjustedCurrentTimeMS() },
+        { "GetAccountMessageSignature", () => ApproovService.GetAccountMessageSignature("m") },
+        { "GetInstallMessageSignature", () => ApproovService.GetInstallMessageSignature("m") },
+        { "GetDeviceID", () => ApproovService.GetDeviceID() },
+        { "FetchConfig", () => ApproovService.FetchConfig() },
+        { "SetDevKey", () => ApproovService.SetDevKey("k") },
+        { "SetDataHashInToken", () => ApproovService.SetDataHashInToken("d") },
+        { "SetInstallAttributes", () => ApproovService.SetInstallAttributes("a") },
+    };
+
+    [Theory]
+    [MemberData(nameof(DirectCalls))]
+    public void DirectCall_SdkException_IsThrownAsApproovException(string name, Action call)
+    {
+        ApproovService.Initialize("dummy-config");
+        var sdkError = new InvalidOperationException("stub");
+        ApproovService.ServerAdjustedTimeException = ApproovService.AccountSignatureException =
+            ApproovService.InstallSignatureException = ApproovService.InstallAttrsException =
+            ApproovService.DirectCallException = sdkError;
+
+        var thrown = Assert.Throws<ApproovException>(call);
+
+        Assert.Same(sdkError, thrown.InnerException);
+        Assert.False(string.IsNullOrEmpty(name));
     }
 }

@@ -223,6 +223,51 @@ public class ApproovDefaultMessageSigningTests : IDisposable
     }
 
     [Fact]
+    public void TokenHeaderNamedAuthorization_IsCoveredOnce()
+    {
+        // Authorization is also an optional header of the default factory.
+        ApproovService.Initialize("dummy-config");
+        ApproovService.SetTokenHeader("Authorization", "Bearer ");
+        ApproovService.AccountSignatureResult = Convert.ToBase64String(new byte[32]);
+        ApproovService.SetServiceMutator(new ApproovDefaultMessageSigning().SetDefaultFactory(
+            ApproovDefaultMessageSigning.GenerateDefaultSignatureParametersFactory()
+                .SetUseAccountMessageSigning()));
+
+        var update = ApproovService.UpdateRequestWithApproov(
+            new HttpRequestMessage(HttpMethod.Get, "https://example.com/api"));
+
+        Assert.StartsWith("account=(\"@method\" \"@target-uri\" \"authorization\");",
+            SignatureInput(update.Request!));
+        Assert.Single(ApproovService.LastAccountSignatureMessage!.Split('\n'),
+            line => line == "\"authorization\": Bearer stub-token");
+    }
+
+    [Theory]
+    [InlineData("https://example.com/api?id=a+b&id2=1", true)]
+    [InlineData("https://example.com/api?id=1&id=2", false)]
+    public void QueryParam_IsSignedOnlyIfItOccursOnce(string url, bool signed)
+    {
+        ApproovService.Initialize("dummy-config");
+        ApproovService.AccountSignatureResult = Convert.ToBase64String(new byte[32]);
+        var baseParams = new SignatureParameters();
+        baseParams.AddComponentIdentifier(new StringItem("@query-param", new[] { ("name", "id") }));
+        ApproovService.SetServiceMutator(new ApproovDefaultMessageSigning().SetDefaultFactory(
+            new ApproovDefaultMessageSigning.SignatureParametersFactory()
+                .SetBaseParameters(baseParams).SetUseAccountMessageSigning()));
+
+        var update = ApproovService.UpdateRequestWithApproov(
+            new HttpRequestMessage(HttpMethod.Get, url));
+
+        // a request that cannot be signed is still sent
+        Assert.Equal(ApproovFetchDecision.ShouldProceed, update.Decision);
+        Assert.Equal(signed, update.Request!.Headers.Contains("Signature"));
+        if (!signed) return;
+        Assert.StartsWith("account=(\"@query-param\";name=\"id\");", SignatureInput(update.Request));
+        Assert.StartsWith("\"@query-param\";name=\"id\": a%20b\n",
+            ApproovService.LastAccountSignatureMessage);
+    }
+
+    [Fact]
     public void Sha512BodyDigest_IsGeneratedAndCoveredBySignature()
     {
         ApproovService.Initialize("dummy-config");

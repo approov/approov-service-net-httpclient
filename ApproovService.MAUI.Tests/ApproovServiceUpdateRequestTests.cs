@@ -20,11 +20,13 @@ public class ApproovServiceUpdateRequestTests : IDisposable
     }
 
     [Fact]
-    public void UpdateRequest_NotInitialized_ReturnsFailDecision()
+    public void UpdateRequest_NotInitialized_ReturnsIgnoreDecision()
     {
+        // a request before any Initialize goes out without Approov processing
         var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
         var response = ApproovService.UpdateRequestWithApproov(req);
-        Assert.Equal(ApproovFetchDecision.ShouldFail, response.Decision);
+        Assert.Equal(ApproovFetchDecision.ShouldIgnore, response.Decision);
+        Assert.False(req.Headers.Contains("Approov-Token"));
     }
 
     [Fact]
@@ -60,6 +62,7 @@ public class ApproovServiceUpdateRequestTests : IDisposable
     public void UpdateRequest_NoNetworkResult_ReturnsRetryDecision()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
         ApproovService.NextFetchResult = new StubTokenFetchResult
             { Status = ApproovTokenFetchStatus.NoNetwork, Token = "" };
         var req = new HttpRequestMessage(HttpMethod.Get, "https://example.com");
@@ -71,6 +74,7 @@ public class ApproovServiceUpdateRequestTests : IDisposable
     public void UpdateRequest_AfterSetServiceMutatorNull_UsesDefaultFailClosedBehavior()
     {
         ApproovService.Initialize("dummy-config");
+        ApproovService.ListHosts("example.com");
 
         // Custom fail-open mutator: a Rejected token result proceeds without a token
         ApproovService.SetServiceMutator(new FailOpenMutator());

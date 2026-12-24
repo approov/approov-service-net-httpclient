@@ -14,7 +14,7 @@ public static partial class ApproovService
         bool ok = ApproovNative.Initialize(config, "auto", comment, out var err);
         if (err != null)
             throw new InitializationFailureException(
-                $"Approov SDK init error: {err.LocalizedDescription}");
+                $"Approov SDK init error: {err.LocalizedDescription}", new Foundation.NSErrorException(err));
         // ok == false with no error means the SDK is already initialized
         return ok;
     }
@@ -36,6 +36,12 @@ public static partial class ApproovService
 
     private static partial void PlatformSetDevKey(string devKey)
         => ApproovNative.SetDevKey(devKey);
+
+    private static partial void PlatformSetInstallAttrsInToken(string attrs)
+        => ApproovNative.SetInstallAttrsInToken(attrs);
+
+    private static partial long PlatformGetServerAdjustedCurrentTimeMS()
+        => ApproovNative.GetServerAdjustedCurrentTimeMS();
 
     private static partial string? PlatformGetDeviceID()
         => ApproovNative.DeviceID();
@@ -71,8 +77,15 @@ public static partial class ApproovService
 
     // Console.WriteLine reaches the device log on iOS and, unlike Debug.WriteLine, is not
     // compiled out of release builds.
+    // the certificate callbacks on iOS get the validated chain
+    private static partial IReadOnlyList<X509Certificate2>? PlatformValidatedChain(
+        string host, IReadOnlyList<X509Certificate2> sent) => null;
+
     private static partial void PlatformLog(ApproovLogLevel level, string message)
-        => Console.WriteLine($"[Approov] [{level}] {message}");
+        => Console.WriteLine($"[ApproovService] [{level}] {message}");
+
+    // iOS has no system property that support can set without a rebuild
+    private static partial bool PlatformIsDebugLoggingForced() => false;
 }
 
 internal sealed class iOSTokenFetchResult : IApproovTokenFetchResult
@@ -93,8 +106,10 @@ internal sealed class iOSTokenFetchResult : IApproovTokenFetchResult
         ApproovSDK.ApproovTokenFetchStatus.Disabled => ApproovTokenFetchStatus.Disabled,
         ApproovSDK.ApproovTokenFetchStatus.UnknownKey => ApproovTokenFetchStatus.UnknownKey,
         ApproovSDK.ApproovTokenFetchStatus.BadPayload => ApproovTokenFetchStatus.BadPayload,
-        // BadUrl, NotInitialized and BadKey have no service-layer equivalent and must
-        // fail closed rather than being mistaken for a proceed-without-token status.
+        ApproovSDK.ApproovTokenFetchStatus.BadUrl => ApproovTokenFetchStatus.BadUrl,
+        ApproovSDK.ApproovTokenFetchStatus.NotInitialized => ApproovTokenFetchStatus.NotInitialized,
+        ApproovSDK.ApproovTokenFetchStatus.BadKey => ApproovTokenFetchStatus.BadKey,
+        // an unknown status is a failure, so it never passes for a proceed status
         _ => ApproovTokenFetchStatus.InternalError
     };
     public string Token => _r.Token() ?? "";
